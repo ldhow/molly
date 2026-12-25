@@ -1,5 +1,16 @@
 # Molly — Forest-style Focus App as a Molly Fish Tank
 
+> **Current product rules (2026-12-25).** Where the plan below disagrees, this list wins.
+>
+> - **Locking the phone is fine; switching apps isn't.** Grace is 20s, with a warning notification at 13s. Both notifications need Android's exact-alarm permission: without it they arrive late, the warning after the fish has died. iPhones without a passcode can't report a lock, so there it counts as leaving.
+> - A session that ends within the grace period after leaving still counts as finished.
+> - Finishing pays 0.4 coins a minute. Watching an ad after a finished session pays about one coin a minute, once per session. The shop offers 30 coins per ad, three times a day.
+> - Ads: a banner on Stats and in the Shop, rewarded ads when chosen, and an interstitial at most every 45 minutes after a finished session, never in the first three. Never during a session, never after a loss.
+> - A dead fish rests in the tank for 24 hours.
+> - Session length is 5 to 180 minutes in steps of 5. Rarer companions need longer sessions.
+> - First launch shows a three-page intro that ends with choosing a daily goal.
+> - Portrait only, phones only, 2D only. The app never shows emoji; it has its own icons.
+
 ## Context
 
 Build a focus/productivity app in the fresh Expo SDK 57 starter at this repo, modeled on Forest but themed as an aquarium: start a focus session and a molly fish grows from egg → fry → juvenile → adult; complete it and the fish joins your tank permanently; leave the app mid-session (beyond a ~10s grace period) and the fish dies — the dead fish stays visible in the tank for 24h as a reminder, then fades from view (the session record itself is never deleted). The tank holds a hard-capped 25 fish at a time; anything beyond that lives in a Holding Tank the user can browse and swap fish in from. V1 also includes stats/history/streaks and multiple molly variants unlocked by session length and streaks. Rendering via Skia canvas. Targets iOS + Android equally.
@@ -99,7 +110,7 @@ src/
 
 ## Data model
 
-Single drizzle table `sessions` is the source of truth for tank, stats, streaks, unlocks. `OwnedFish` derives 1:1 from sessions (completed → alive, failed/abandoned → dead). Tank renders up to `TANK_CAPACITY` (25, perf cap) fish; which ones is explicit via the `sessions.inTank` flag, not just recency — fish beyond capacity sit in the Holding Tank, a screen where the user chooses which archived fish to swap into the tank. A dead fish's corpse also drops out of the "in tank" view 24h after `endedAt` (`isVisibleInTank`, `src/shared/lib/tank-membership.ts`), freeing its slot for auto-fill without needing a write.
+Single drizzle table `sessions` is the source of truth for tank, stats, streaks, unlocks. `OwnedFish` derives 1:1 from sessions (completed → alive, failed/abandoned → dead). Tank renders up to `TANK_CAPACITY` (12) fish; which ones is explicit via the `sessions.inTank` flag, not just recency — fish beyond capacity sit in the Holding Tank, a screen where the user chooses which archived fish to swap into the tank. A dead fish's corpse also drops out of the "in tank" view 24h after `endedAt` (`isVisibleInTank`, `src/shared/lib/tank-membership.ts`), freeing its slot for auto-fill without needing a write.
 
 ```ts
 // db/schema.ts (drizzle sqlite)

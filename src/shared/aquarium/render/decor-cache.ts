@@ -14,6 +14,7 @@ import {
 import { inflateBox } from "@/shared/aquarium/core/ir";
 
 import { GENERATORS, type PlacedPiece } from "../scene/compose";
+import { bakedImageSource, type BakedImageSource } from "./baked-uri";
 
 // Budget/DPR/pad live in `core/decor-budget.ts` so `verify-aquarium.ts` can
 // check a theme's working set against the SAME numbers the app enforces —
@@ -38,4 +39,25 @@ export function getCachedDecor(piece: PlacedPiece): BakedArt | null {
   const baked = bakeNodes(Skia, generated.nodes, bounds, dpr);
   if (baked) lru.set(piece.bakeKey, baked, bakeBytes(bounds, dpr));
   return baked;
+}
+
+interface DecorArt {
+  species: PlacedPiece["species"];
+  seed: number;
+  scale: number;
+}
+
+/** Store thumbnails are shown at up to 96pt, so they bake a little denser than the tank. */
+const PREVIEW_DPR = 2.5;
+
+export function decorSourceKey(art: DecorArt): string {
+  return `decor|${art.species}|${art.seed}|${art.scale}`;
+}
+
+/** One decor piece as an encoded image, for the store/inventory thumbnails. */
+export function getDecorSource(art: DecorArt): BakedImageSource | null {
+  const generated = GENERATORS[art.species]({ seed: art.seed, scale: art.scale });
+  const bounds = inflateBox(generated.bbox, DECOR_PAD);
+  const baked = bakeNodes(Skia, generated.nodes, bounds, PREVIEW_DPR);
+  return baked ? bakedImageSource(decorSourceKey(art), baked) : null;
 }

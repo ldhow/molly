@@ -39,7 +39,7 @@ export function unlockedSpeciesIds(
   rows: SessionRow[],
   grantedSpecies: readonly string[] = [],
 ): SpeciesId[] {
-  return SPECIES_LIST.filter((def) => isSpeciesUnlocked(def, rows, grantedSpecies)).map(
-    (def) => def.id,
-  );
+  return SPECIES_LIST.filter(
+    (def) => !def.unreleased && isSpeciesUnlocked(def, rows, grantedSpecies),
+  ).map((def) => def.id);
 }

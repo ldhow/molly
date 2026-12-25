@@ -52,6 +52,11 @@ export interface SpeciesDef {
   accentColor: string;
   /** Stand-in outcome icon for surfaces without real creature art yet (stats history, notifications). */
   emoji: string;
+  /**
+   * True while its art isn't good enough to ship. Such a species can't be met,
+   * picked or seen in the collection; anyone who already raised one keeps it.
+   */
+  unreleased?: true;
   unlock: UnlockRule;
   locomotion: Locomotion;
   /** Render scale relative to molly's baseline (1) — feeds `AQUARIUM_FISH_SCALE`-equivalent render scale, bake DPR budget, and swim-speed tuning together, not independently. */

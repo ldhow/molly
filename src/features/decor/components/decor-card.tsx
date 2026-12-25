@@ -1,10 +1,10 @@
-import { Image } from "expo-image";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { StyleSheet, Text, View } from "react-native";
 
-import { SPRITE_SOURCES } from "@/shared/aquarium";
-import { palette, radius, spacing } from "@/shared/constants/theme";
+import { Button } from "@/shared/components/button";
+import { DecorPreview } from "@/shared/components/decor-preview";
+import { RarityTag } from "@/shared/components/rarity-tag";
+import { fonts, palette, radius, spacing } from "@/shared/constants/theme";
 import type { DecorItemDef } from "@/shared/decor/types";
-import { formatRarity, RARITY_COLORS } from "@/shared/fish/rarity";
 
 interface Props {
   def: DecorItemDef;
@@ -14,79 +14,63 @@ interface Props {
   buying: boolean;
 }
 
+const THUMB_SIZE = 104;
+
 export function DecorCard({ def, owned, affordable, onBuy, buying }: Props) {
-  const rarityColor = RARITY_COLORS[def.rarity.tier];
   return (
     <View style={styles.card}>
-      <View style={styles.thumbWrap}>
-        <Image
-          source={SPRITE_SOURCES[def.id]}
-          style={styles.thumb}
-          contentFit="contain"
-          accessibilityLabel={def.name}
-        />
-        {owned > 0 ? (
-          <View style={styles.ownedBadge}>
-            <Text style={styles.ownedBadgeText}>×{owned}</Text>
-          </View>
-        ) : null}
+      <View style={styles.thumb}>
+        <DecorPreview def={def} size={THUMB_SIZE} />
       </View>
-      <Text style={styles.name}>{def.name}</Text>
-      <Text style={[styles.rarity, { color: rarityColor }]}>{formatRarity(def.rarity)}</Text>
-      <Text style={styles.description} numberOfLines={2}>
-        {def.description}
-      </Text>
-      <Pressable
-        style={[styles.buyButton, (!affordable || buying) && styles.buyButtonDisabled]}
+      {owned > 0 ? (
+        <View style={styles.owned}>
+          <Text style={styles.ownedText}>You have {owned}</Text>
+        </View>
+      ) : null}
+      <View style={styles.text}>
+        <Text style={styles.name} numberOfLines={1}>
+          {def.name}
+        </Text>
+        <RarityTag rarity={def.rarity} />
+        <Text style={styles.description} numberOfLines={3}>
+          {def.description}
+        </Text>
+      </View>
+      <Button
+        icon="coin"
+        label={String(def.price)}
+        variant={affordable ? "primary" : "secondary"}
+        accessibilityLabel={`Buy ${def.name} for ${def.price} coins`}
         onPress={onBuy}
         disabled={!affordable || buying}
-      >
-        <Text style={styles.buyButtonText}>🪙 {def.price}</Text>
-      </Pressable>
+        style={styles.buy}
+      />
     </View>
   );
 }
-
-const THUMB_SIZE = 96;
 
 const styles = StyleSheet.create({
   card: {
     flex: 1,
     backgroundColor: palette.surface,
     borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: palette.border,
-    padding: spacing.md,
-    alignItems: "center",
-    gap: spacing.xs,
+    borderCurve: "continuous",
+    padding: spacing.sm + 4,
+    gap: spacing.sm,
   },
-  thumbWrap: { width: THUMB_SIZE, height: THUMB_SIZE },
-  thumb: { width: THUMB_SIZE, height: THUMB_SIZE },
-  ownedBadge: {
+  thumb: { height: THUMB_SIZE, alignItems: "center" },
+  owned: {
     position: "absolute",
-    top: -4,
-    right: -4,
-    backgroundColor: palette.accentDark,
+    top: spacing.sm,
+    right: spacing.sm,
+    backgroundColor: palette.surfaceAlt,
     borderRadius: radius.pill,
-    paddingHorizontal: spacing.xs,
+    paddingHorizontal: spacing.sm,
     paddingVertical: 2,
   },
-  ownedBadgeText: { color: palette.text, fontSize: 10, fontWeight: "800" },
-  name: { color: palette.text, fontSize: 14, fontWeight: "700" },
-  rarity: { fontSize: 10, fontWeight: "800" },
-  description: {
-    color: palette.textFaint,
-    fontSize: 11,
-    textAlign: "center",
-    lineHeight: 15,
-  },
-  buyButton: {
-    marginTop: spacing.xs,
-    backgroundColor: palette.accent,
-    borderRadius: radius.pill,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.xs,
-  },
-  buyButtonDisabled: { opacity: 0.4 },
-  buyButtonText: { color: "#03222f", fontSize: 13, fontWeight: "700" },
+  ownedText: { color: palette.text, fontSize: 12, fontWeight: "600" },
+  text: { flex: 1, gap: 2 },
+  name: { color: palette.text, fontFamily: fonts.display, fontSize: 17, lineHeight: 24 },
+  description: { color: palette.textDim, fontSize: 13, lineHeight: 18 },
+  buy: { paddingHorizontal: spacing.sm },
 });

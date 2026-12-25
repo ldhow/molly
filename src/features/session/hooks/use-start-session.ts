@@ -1,5 +1,5 @@
 import { useRouter } from "expo-router";
-import { useCallback } from "react";
+import { useCallback, useRef } from "react";
 
 import { getSpeciesDef } from "@/shared/creature/catalog";
 
@@ -13,20 +13,26 @@ import {
 export function useStartSession() {
   const router = useRouter();
   const start = useSessionStore((s) => s.start);
+  const starting = useRef(false);
 
   return useCallback(
-    (selection: CreatureSelection, plannedMinutes: number) => {
-      const session = start(selection, plannedMinutes);
-      const noun = getSpeciesDef(selection.speciesId).copy.noun;
-      // Fire-and-forget: the session must start instantly even if the
-      // permission prompt is still up or gets denied.
-      void requestNotificationPermission().then((granted) => {
+    async (selection: CreatureSelection, plannedMinutes: number) => {
+      if (starting.current) return;
+      starting.current = true;
+      try {
+        // Ask BEFORE the clock starts. On Android the permission prompt puts
+        // the app in the background, so asking mid-session could kill the
+        // fish of someone who was only reading the prompt.
+        const granted = await requestNotificationPermission();
+        start(selection, plannedMinutes);
         if (granted) {
+          const noun = getSpeciesDef(selection.speciesId).copy.noun;
           void scheduleCompletionNotification(plannedMinutes * 60, noun);
         }
-      });
-      router.push("/session");
-      return session;
+        router.push("/session");
+      } finally {
+        starting.current = false;
+      }
     },
     [router, start],
   );

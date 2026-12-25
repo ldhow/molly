@@ -3,6 +3,7 @@
   "main": "expo-router/entry",
   "version": "1.0.0",
   "dependencies": {
+    "@expo-google-fonts/baloo-2": "^0.4.2",
     "@expo/ui": "~57.0.9",
     "@react-three/fiber": "^9.7.0",
     "@shopify/react-native-skia": "2.6.2",
@@ -24,14 +25,17 @@
     "expo-splash-screen": "~57.0.5",
     "expo-sqlite": "~57.0.1",
     "expo-status-bar": "~57.0.1",
+    "expo-store-review": "~57.0.0",
     "expo-symbols": "~57.0.1",
     "expo-system-ui": "~57.0.2",
+    "expo-tracking-transparency": "~57.0.0",
     "expo-updates": "~57.0.12",
     "expo-web-browser": "~57.0.2",
     "react": "19.2.3",
     "react-dom": "19.2.3",
     "react-native": "0.86.2",
     "react-native-gesture-handler": "~2.32.0",
+    "react-native-google-mobile-ads": "17.6.1",
     "react-native-reanimated": "4.5.1",
     "react-native-safe-area-context": "~5.7.0",
     "react-native-screens": "~4.26.0",
@@ -67,9 +71,13 @@
     "fish:3d-orient": "tsx scripts/fish-3d-orient.ts",
     "fish:skin-preview": "tsx scripts/fish-skin-preview.ts",
     "verify:3d": "tsx scripts/verify-fish-3d.ts",
+    "verify:economy": "tsx scripts/verify-economy.ts",
+    "verify:session": "tsx scripts/verify-session.ts",
     "verify:aquarium": "tsx scripts/verify-aquarium.ts",
     "aquarium:preview": "tsx scripts/aquarium-preview.ts",
     "aquarium:design": "tsx scripts/aquarium-design-editor.ts",
+    "build:privacy": "tsx scripts/build-privacy-page.ts",
+    "generate:brand": "tsx scripts/generate-brand-assets.ts",
     "generate:variant-icons": "tsx scripts/generate-variant-icons.ts",
     "lint:fix": "eslint . --fix",
     "format": "prettier --write .",
@@ -77,8 +85,14 @@
     "typecheck": "tsc --noEmit",
     "verify": "npm run typecheck && npm run lint && npm run format:check",
     "tank:design": "tsx scripts/tank-design-editor.ts",
-    "tank:3d-react": "tsx scripts/tank-3d-react-harness.ts",
-    "decor:blender": "tsx scripts/render-blender-decor.ts"
+    "tank:3d-react": "tsx scripts/tank-3d-react-harness.ts"
   },
-  "private": true
+  "private": true,
+  "expo": {
+    "autolinking": {
+      "exclude": [
+        "expo-gl"
+      ]
+    }
+  }
 }

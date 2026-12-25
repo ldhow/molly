@@ -1,15 +1,12 @@
 import { useMemo } from "react";
 
-import type { SpriteId } from "@/shared/aquarium";
 import { isOwnedDecor } from "@/shared/decor/ownership";
 import { scapeFromItems } from "@/shared/decor/scape";
 import type { DecorLayer, PlacedDecor } from "@/shared/decor/types";
 
 import { useDecorQuery } from "./use-decor-query";
 
-/** The user's placed decor as a ready-made sprite theme, or `null` when
- *  nothing is placed — `AquariumCanvas` falls back to the authored theme's
- *  backdrop fill in that case (see its `userScape` prop doc). */
+/** The user's placed decor as a scene theme, or `null` when nothing is placed. */
 export function useUserScape() {
   const { data: rows } = useDecorQuery();
 
@@ -25,7 +22,7 @@ export function useUserScape() {
       )
       .map((row) => ({
         id: row.id,
-        itemId: row.itemId as SpriteId,
+        itemId: row.itemId,
         layer: row.layer as DecorLayer,
         xFraction: row.xFraction as number,
         scale: row.scale as number,

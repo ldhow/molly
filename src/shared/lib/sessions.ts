@@ -45,3 +45,8 @@ export function totalCompletedMinutes(rows: SessionRow[]): number {
 export function longestCompletedSessionMinutes(rows: SessionRow[]): number {
   return completedOf(rows).reduce((max, r) => Math.max(max, r.plannedMinutes), 0);
 }
+
+/** Minutes of completed focus credited to one local date. */
+export function minutesOn(rows: SessionRow[], localDate: string): number {
+  return totalCompletedMinutes(rows.filter((r) => r.localDate === localDate));
+}

@@ -17,15 +17,11 @@ import { DEFAULT_SCENE_DESIGN } from "@/shared/aquarium/scene/scene-design";
 import type { Generator } from "@/shared/aquarium/scene/types";
 import { makeRng } from "@/shared/lib/rng";
 
+import { catmullRomSample, polylinePath } from "./ribbon";
+import { ellipsePath, glow, ink, keyline, LINE, solid } from "./style";
+
 const MOUND_DESIGN = DEFAULT_SCENE_DESIGN.species.substrateMound;
 const PEBBLES_DESIGN = DEFAULT_SCENE_DESIGN.species.pebbles;
-
-function polygonD(points: readonly XY[]): string {
-  const F = (n: number) => n.toFixed(1);
-  let d = `M ${F(points[0].x)} ${F(points[0].y)}`;
-  for (let i = 1; i < points.length; i++) d += ` L ${F(points[i].x)} ${F(points[i].y)}`;
-  return d + " Z";
-}
 
 export const generateSubstrateMound: Generator = ({ seed, scale }) => {
   // Read at call time — see anubias.ts's identical note on why.
@@ -51,28 +47,49 @@ export const generateSubstrateMound: Generator = ({ seed, scale }) => {
   points.push({ x: width / 2, y: 0 });
   points.unshift({ x: -width / 2, y: 0 });
 
-  const d = polygonD(points);
+  // The rise continues BELOW the bed line as a skirt that fades out over the
+  // sand, so it grows out of the substrate instead of sitting on it like a
+  // cut-out with a ruled bottom edge.
+  const skirt = height * 0.5;
+  const crest = polylinePath(catmullRomSample(points));
+  const d = `${crest} Q 0 ${skirt * 2} ${-width / 2} 0 Z`;
   const nodes: Node[] = [
-    { kind: "path", d, paint: { type: "solid", color: MOUND_TOP } },
     {
       kind: "path",
       d,
-      blend: "multiply",
       paint: {
         type: "linear",
         from: { x: 0, y: -height },
-        to: { x: 0, y: 0 },
+        to: { x: 0, y: skirt },
         stops: [
-          { offset: 0, color: "rgba(0,0,0,0)" },
-          { offset: 1, color: `${MOUND_BOTTOM}aa` },
+          { offset: 0, color: MOUND_TOP },
+          { offset: 0.66, color: MOUND_BOTTOM },
+          { offset: 1, color: `${MOUND_BOTTOM}00` },
         ],
       },
+    },
+    {
+      kind: "path",
+      d: crest,
+      // Fades out toward both feet, where the rise is no longer an edge.
+      paint: {
+        type: "linear",
+        from: { x: -width / 2, y: 0 },
+        to: { x: width / 2, y: 0 },
+        stops: [
+          { offset: 0.12, color: `${glow(MOUND_TOP, 0.3)}00` },
+          { offset: 0.4, color: `${glow(MOUND_TOP, 0.3)}99` },
+          { offset: 0.6, color: `${glow(MOUND_TOP, 0.3)}99` },
+          { offset: 0.88, color: `${glow(MOUND_TOP, 0.3)}00` },
+        ],
+      },
+      stroke: { width: 1.6 },
     },
   ];
 
   return {
     nodes,
-    bbox: { x: -width / 2, y: -height, width, height },
+    bbox: { x: -width / 2, y: -height * 1.1, width, height: height * 1.1 + skirt },
     anchors: [],
     swayHeight: 0,
   };
@@ -96,23 +113,34 @@ export const generatePebbles: Generator = ({ seed, scale }) => {
     const cx = (rng() - 0.5) * spread;
     const cy = -r * (0.35 + rng() * 0.2); // sits partly embedded, not floating on the line
     const color = PEBBLE_COLORS[i % PEBBLE_COLORS.length];
-    nodes.push({ kind: "circle", cx, cy, r, paint: { type: "solid", color } });
-    nodes.push({
-      kind: "circle",
-      cx: cx - r * 0.3,
-      cy: cy - r * 0.3,
-      r: r * 0.4,
-      blend: "screen",
-      paint: { type: "solid", color: PEBBLE_HIGHLIGHT, opacity: 0.5 },
-    });
-    minX = Math.min(minX, cx - r);
-    maxX = Math.max(maxX, cx + r);
+    // A river pebble is a flattened oval, not a ball — wider than tall, and
+    // half sunk. Shadow first, then the stone, a lit cap, and its keyline.
+    const rx = r * (1.15 + rng() * 0.35);
+    const ry = r * (0.72 + rng() * 0.16);
+    const stone = ellipsePath(cx, cy, rx, ry);
+    nodes.push(
+      {
+        kind: "path",
+        d: ellipsePath(cx + rx * 0.12, cy + ry * 0.75, rx * 1.15, ry * 0.42),
+        paint: solid("#000000", 0.2),
+      },
+      { kind: "path", d: stone, paint: solid(color) },
+      {
+        kind: "path",
+        d: ellipsePath(cx - rx * 0.18, cy - ry * 0.3, rx * 0.68, ry * 0.52),
+        clip: stone,
+        paint: solid(PEBBLE_HIGHLIGHT),
+      },
+      keyline(stone, ink(color), LINE * 0.75),
+    );
+    minX = Math.min(minX, cx - rx * 1.3);
+    maxX = Math.max(maxX, cx + rx * 1.3);
     maxR = Math.max(maxR, r);
   }
 
   return {
     nodes,
-    bbox: { x: minX, y: -maxR * 1.4, width: maxX - minX, height: maxR * 1.4 },
+    bbox: { x: minX, y: -maxR * 1.6, width: maxX - minX, height: maxR * 2.4 },
     anchors: [],
     swayHeight: 0,
   };

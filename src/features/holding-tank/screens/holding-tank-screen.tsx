@@ -1,4 +1,3 @@
-import { useRouter } from "expo-router";
 import { useCallback, useState } from "react";
 import {
   Alert,
@@ -15,7 +14,8 @@ import { Button } from "@/shared/components/button";
 import { EmptyState } from "@/shared/components/empty-state";
 import { FishTile } from "@/shared/components/fish-tile";
 import { ScreenContainer } from "@/shared/components/screen-container";
-import { palette, radius, spacing } from "@/shared/constants/theme";
+import { ScreenHeader } from "@/shared/components/screen-header";
+import { fonts, palette, radius, spacing } from "@/shared/constants/theme";
 import { getSpeciesDef } from "@/shared/creature/catalog";
 import { speciesOfRow } from "@/shared/creature/resolve";
 import { occupiesTankSlot, TANK_CAPACITY, tankSlotsUsed } from "@/shared/lib/tank-membership";
@@ -24,7 +24,6 @@ import { useFishCollection } from "../api/use-fish-collection";
 import { useSwapTankFishMutation } from "../api/use-swap-tank-fish-mutation";
 
 export function HoldingTankScreen() {
-  const router = useRouter();
   const { inTank, holding, isLoading } = useFishCollection();
   const swap = useSwapTankFishMutation();
   const [pickingReplacementFor, setPickingReplacementFor] = useState<string | null>(null);
@@ -63,13 +62,12 @@ export function HoldingTankScreen() {
       }
       const noun = getSpeciesDef(speciesOfRow(row)).copy.noun;
       Alert.alert(
-        "Send back to holding tank?",
-        `This ${noun} will leave the tank and move to your Holding Tank.`,
+        "Take it out of the tank?",
+        `This ${noun} will rest outside the tank. You can bring it back any time.`,
         [
           { text: "Cancel", style: "cancel" },
           {
-            text: "Send back",
-            style: "destructive",
+            text: "Take out",
             onPress: () => swap.mutate({ removeId: row.id }),
           },
         ],
@@ -83,34 +81,24 @@ export function HoldingTankScreen() {
   return (
     <ScreenContainer>
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.content}>
-        <View style={styles.header}>
-          <Button
-            label="‹ Back"
-            variant="ghost"
-            onPress={() => router.back()}
-            style={styles.backButton}
-          />
-          <Text style={styles.title}>Holding Tank</Text>
-          <Text style={styles.subtitle}>
-            {slotsUsed}/{TANK_CAPACITY} slots used · {holding.length} in holding
-          </Text>
-        </View>
+        <ScreenHeader
+          title="Manage tank"
+          subtitle={`${slotsUsed} of ${TANK_CAPACITY} places taken. Snails and shrimp don't need one.`}
+          canGoBack
+        />
 
         {pickingReplacementFor ? (
           <View style={styles.pickBanner}>
             <Text style={styles.pickBannerText}>
-              Tank is full — pick a fish below to send back to holding tank.
+              The tank is full. Tap a fish in it to swap places.
             </Text>
             <Button label="Cancel" variant="ghost" onPress={() => setPickingReplacementFor(null)} />
           </View>
         ) : null}
 
-        <Text style={styles.sectionTitle}>
-          In Tank ({inTank.length}
-          {inTank.length !== slotsUsed ? ` · ${slotsUsed}/${TANK_CAPACITY} slots` : ""})
-        </Text>
+        <Text style={styles.sectionTitle}>In the tank</Text>
         {inTank.length === 0 ? (
-          <EmptyState emoji="🫧" title="Your tank is empty" />
+          <EmptyState icon="tank" title="Nobody lives here yet" />
         ) : (
           <FlatList
             key={`in-tank-${numColumns}`}
@@ -123,12 +111,12 @@ export function HoldingTankScreen() {
           />
         )}
 
-        <Text style={styles.sectionTitle}>Holding Tank ({holding.length})</Text>
+        <Text style={styles.sectionTitle}>Resting ({holding.length})</Text>
         {holding.length === 0 ? (
           <EmptyState
-            emoji="📦"
-            title="Nothing in holding"
-            caption="Fish beyond your tank's capacity land here."
+            icon="swap"
+            title="Nobody is resting"
+            caption="Fish that don't fit in the tank wait here. Tap one to move it in."
           />
         ) : (
           <FlatList
@@ -154,18 +142,11 @@ export function HoldingTankScreen() {
 
 const styles = StyleSheet.create({
   content: { paddingBottom: spacing.xl },
-  header: { gap: spacing.xs, paddingBottom: spacing.md },
-  backButton: {
-    alignSelf: "flex-start",
-    paddingVertical: spacing.xs,
-    paddingHorizontal: spacing.md,
-  },
-  title: { color: palette.text, fontSize: 28, fontWeight: "700", marginTop: spacing.sm },
-  subtitle: { color: palette.textDim, fontSize: 14 },
   sectionTitle: {
-    color: palette.textDim,
-    fontSize: 13,
-    fontWeight: "600",
+    color: palette.text,
+    fontFamily: fonts.display,
+    fontSize: 20,
+    lineHeight: 28,
     marginTop: spacing.md,
     marginBottom: spacing.sm,
   },
@@ -176,6 +157,6 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
     marginBottom: spacing.sm,
   },
-  pickBannerText: { color: palette.text, fontSize: 13 },
-  column: { gap: spacing.md, marginBottom: spacing.md },
+  pickBannerText: { color: palette.text, fontSize: 16, lineHeight: 22 },
+  column: { gap: spacing.sm + 4, marginBottom: spacing.sm + 4 },
 });

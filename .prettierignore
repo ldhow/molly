@@ -33,3 +33,4 @@ src/db/migrations/
 
 # Generated preview gallery
 src/docs/*.html
+store/privacy-policy.html

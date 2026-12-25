@@ -43,24 +43,14 @@ export interface DriftwoodDesign {
   heightRange: number;
   baseWidthMin: number;
   baseWidthRange: number;
-  /** Degrees (0 = +x/right, -90 = straight up). Deliberately well short of vertical — aquarium wood sprawls low across the substrate; near -90 it reads as a bonsai. `mirror` flips which way a piece sweeps, not this. */
+  /** Trunk tip width as a fraction of its base — dead wood ends blunt, never at a point. */
+  tipFactor: number;
+  /** Degrees, mostly upward (0 = +x/right, -90 = straight up). `mirror` flips which way a piece leans, not this. */
   headingBase: number;
   headingRange: number;
   /** Organic per-segment wander, degrees. */
   wanderDeg: number;
   trunkSegments: number;
-  /** Near-horizontal roots flaring from the base, alternating sides, so the piece meets the sand at several points instead of balancing on one. */
-  rootCountMin: number;
-  rootCountRange: number;
-  /** Degrees off horizontal — small, so roots hug the substrate. */
-  rootHeadingBase: number;
-  rootHeadingRange: number;
-  /** Root length as a fraction of trunk height. */
-  rootLenMin: number;
-  rootLenRange: number;
-  /** Root base width as a fraction of the trunk's. */
-  rootWidthFactor: number;
-  rootSegments: number;
   branchCountMin: number;
   branchCountRange: number;
   /** Fraction along the trunk spine where a branch forks off. */
@@ -107,6 +97,8 @@ export interface AnubiasDesign {
   rhizomeWidth: number;
   stemWidth: number;
   swayHeightFactor: number;
+  /** Extra tilt, in degrees per step away from the rosette's centre — outer leaves hang over under their own weight. */
+  droopPerLeaf: number;
 }
 
 export interface VallisneriaDesign {
@@ -143,6 +135,10 @@ export interface StemBushDesign {
   /** Leaf width as a fraction of leaf length. */
   leafWidthFactor: number;
   swayHeightFactor: number;
+  /** Stem height as a multiple of `stemLen*` — the stems carry leaves all the way up, so they stand taller than the old bare-stalk version. */
+  heightFactor: number;
+  /** Distance between leaf pairs along the stem, as a multiple of leaf length. Under ~0.5 the pairs merge into a solid column. */
+  nodeSpacing: number;
 }
 
 export interface SeiryuStoneDesign {
@@ -158,31 +154,18 @@ export interface SeiryuStoneDesign {
   /** Radius jitter around 1.0 — how angular/irregular the silhouette reads. */
   jitterMin: number;
   jitterRange: number;
-  /** Interior facet lines splitting the silhouette into light/dark planes — the seiryu signature. */
+  /** How many vertical planes the front face is cut into, beyond the first. */
   facetCountMin: number;
   facetCountRange: number;
+  /** The bright chip line along the lit edge of the bevel. */
   seamColor: string;
-  /**
-   * Moss over the stone's crown. Sampled straight off the sprite art
-   * (`rock-a.png`, `rock-huge.png`, `rock-small.png`): in every one of them
-   * the stone is a MOSSY dome, never bare rock, and that green cap is most of
-   * what makes it read as an aquarium stone rather than a grey polygon. The
-   * procedural stone had no equivalent at all.
-   */
-  mossDarkColor: string;
-  mossMidColor: string;
-  mossLightColor: string;
-  /** How far down the stone the moss reaches, as a fraction of its height. */
-  mossCoverage: number;
-  /** Scalloped blobs along the crown — the moss edge is lumpy, never a clean line. */
-  mossBlobCountMin: number;
-  mossBlobCountRange: number;
-  /** Loose stones at the foot, also straight from the sprite art — no boulder there sits on clean sand. */
-  pebbleCountMin: number;
-  pebbleCountRange: number;
-  /** As a fraction of the stone's own width. */
-  pebbleRadiusMin: number;
-  pebbleRadiusRange: number;
+  /** Corner rounding as a fraction of the stone's smaller dimension — near 0 is cut stone, ~0.2 is water-worn. */
+  roundness: number;
+  /** Most silhouette edges one bevel facet may span. Higher = fewer, broader cuts. */
+  facetSpan: number;
+  mossColor: string;
+  /** Chance each crown vertex carries a moss tuft, 0-1. */
+  mossAmount: number;
 }
 
 export interface SubstrateMoundDesign {
@@ -233,6 +216,11 @@ export interface KelpDesign {
   widthMin: number;
   widthRange: number;
   swayHeightFactor: number;
+  /** Half-waves a frond snakes through over its height. */
+  wavesMin: number;
+  wavesRange: number;
+  /** Side-to-side swing as a multiple of the frond's own width. */
+  waveAmp: number;
 }
 
 export interface BloomDesign {
@@ -276,17 +264,6 @@ export interface CabombaDesign {
   stalkWidthRange: number;
   leafletLenMin: number;
   leafletLenRange: number;
-  /**
-   * Needles per WHORL. `cabomba.png` is a bottlebrush: at every node a whole
-   * fan of fine needles radiates out on both sides, and the overlapping fans
-   * are what make the plant read as feathery. The generator used to emit ONE
-   * needle per station, alternating sides, which read as a bare wire with
-   * specks stuck to it.
-   */
-  whorlNeedleCountMin: number;
-  whorlNeedleCountRange: number;
-  /** Total angular spread of one side's fan, degrees. */
-  whorlArcDeg: number;
   swayHeightFactor: number;
 }
 
@@ -342,6 +319,10 @@ export interface RotalaDesign {
   /** Leaf width as a fraction of leaf length. */
   leafWidthFactor: number;
   swayHeightFactor: number;
+  /** Stem height as a multiple of `stemLen*` — the stems carry leaves all the way up, so they stand taller than the old bare-stalk version. */
+  heightFactor: number;
+  /** Distance between leaf pairs along the stem, as a multiple of leaf length. Under ~0.5 the pairs merge into a solid column. */
+  nodeSpacing: number;
 }
 
 export interface SceneDesign {
@@ -351,6 +332,8 @@ export interface SceneDesign {
     vallisneria: VallisneriaDesign;
     stemBush: StemBushDesign;
     seiryuStone: SeiryuStoneDesign;
+    /** Background boulders — same shape code as `seiryuStone`, taller/rounder profile. See gen/rock.ts. */
+    boulder: SeiryuStoneDesign;
     substrateMound: SubstrateMoundDesign;
     pebbles: PebblesDesign;
     kelp: KelpDesign;
@@ -376,6 +359,19 @@ export interface SceneDesign {
     /** How far the lit edge rises above it, 0-1. Deliberately smaller than `formDarken` — a blown highlight reads as plastic. */
     formLighten: number;
   };
+  /**
+   * Scene-wide contact shadow — the pool where a piece meets the substrate.
+   * `driftwood` keeps its own `contactShadowRadius`/`Strength` (tuned before
+   * this existed); everything else reads these. See `gen/ground.ts`.
+   */
+  contact: {
+    /** Multiplier on each piece's own footprint half-width. Not an absolute radius — a boulder and a grass tuft must not get the same pool. */
+    radiusFactor: number;
+    /** Peak darkness at the centre, 0-1. */
+    strength: number;
+    /** Ellipse y/x ratio — the substrate is seen at a shallow angle, so this stays well under 1. */
+    squash: number;
+  };
   water: { top: string; mid: string; bottom: string };
   substrate: {
     top: string;
@@ -386,46 +382,12 @@ export interface SceneDesign {
     speckleDensity: number;
     speckleColor: string;
   };
-  /**
-   * `spriteSize` is the bubble sprite in px at scale 1. Kept small on
-   * purpose: at 28 a bubble was ~7% of a 390px canvas width, which is bigger
-   * than a fish eye and read as floating balls rather than as aeration. The
-   * count is raised to compensate so the tank does not lose the motion.
-   */
   bubbles: { count: number; spriteSize: number };
   layers: {
     opacityFar: number;
     opacityBack: number;
-    /** Interpolated between back/mid — only the Decor Store's extra depth tiers ever use this (see `scene/types.ts`'s `SceneLayer` doc). */
-    opacityBackMid: number;
     opacityMid: number;
-    /** Interpolated between mid/front — decor-tier only, see `opacityBackMid`. */
-    opacityFrontMid: number;
     opacityFront: number;
-    /** Same as front — decor-tier only, see `opacityBackMid`. */
-    opacityFrontMost: number;
-    /**
-     * How far each layer is pulled toward the water haze colour — the other
-     * half of atmospheric perspective, alongside the opacity table above.
-     *
-     * Alpha alone does not read as distance: a back piece at `opacityFar`
-     * over bright water goes translucent and shows the background through
-     * its middle, which reads as a decal in front of the water, not an
-     * object far inside it. Real distance underwater desaturates and tints
-     * toward the water while staying opaque. Lives here rather than in the
-     * renderer so `scripts/aquarium-preview.ts` composites the same way the
-     * device does — it previously drew sprites with a bare paint and showed
-     * no depth falloff at all.
-     */
-    hazeFar: number;
-    hazeBack: number;
-    hazeBackMid: number;
-    hazeMid: number;
-    hazeFrontMid: number;
-    /** The colour distance is hazed toward — the mid/bottom water tone actually behind decor, not the pale surface. */
-    hazeColor: string;
-    /** Opacity falloff is compressed by this once haze carries the depth cue; 1 = use the table raw. */
-    hazeOpacityRelief: number;
     /** How far a swaying piece leans with the shared tank current, on top of its own faster individual flutter. */
     currentLean: number;
     /** Autonomous horizontal drift camera — px at `parallaxFront` (factor 1). */
@@ -434,13 +396,10 @@ export interface SceneDesign {
     /** Per-layer fraction of `parallaxAmplitude` actually applied — smaller for farther layers. */
     parallaxFar: number;
     parallaxBack: number;
-    /** Interpolated between back/mid — decor-tier only, see `opacityBackMid`. */
     parallaxBackMid: number;
     parallaxMid: number;
-    /** Interpolated between mid/front — decor-tier only, see `opacityBackMid`. */
     parallaxFrontMid: number;
     parallaxFront: number;
-    /** Same as front — decor-tier only, see `opacityBackMid`. */
     parallaxFrontMost: number;
   };
 }
@@ -448,62 +407,50 @@ export interface SceneDesign {
 export const DEFAULT_SCENE_DESIGN: SceneDesign = {
   species: {
     driftwood: {
-      // Sampled from `driftwood-log.png`'s bark (its p25/p50 bands, excluding
-      // the moss growing over it). The old mid `#5c4029` sat a full stop
-      // darker than the painted log, which is why generated wood read as a
-      // charred twig beside it.
-      darkColor: "#44361e",
-      midColor: "#725329",
-      highlightColor: "#a98757",
-      knotColor: "#2a2916",
+      // Red-brown, not neutral brown: the reference's defining hardscape is
+      // a tangle of maroon submerged roots, and it's the one warm note in an
+      // otherwise all-green frame.
+      darkColor: "#3a2218",
+      midColor: "#7a4a33",
+      highlightColor: "#a9764f",
+      knotColor: "#241510",
       knotCountMin: 1,
       knotCountRange: 2,
       knotRadiusMin: 2.2,
       knotRadiusRange: 1.6,
-      contactShadowRadius: 1.3,
+      contactShadowRadius: 1.1,
       contactShadowStrength: 0.32,
-      heightMin: 118,
-      heightRange: 72,
-      // `driftwood-log.png` is 320x168 — a piece roughly twice as wide as it
-      // is tall, whose trunk is a good fifth of its own length thick. At
-      // 15-22 against a 118-190 trunk this generator was drawing something
-      // nearer 1:8, i.e. a twig. Widening the trunk is what lets the branch
-      // and root factors below inherit real thickness too, since both are
-      // expressed as fractions of it.
-      baseWidthMin: 26,
-      baseWidthRange: 10,
-      headingBase: -42,
-      headingRange: 38,
-      wanderDeg: 26,
+      heightMin: 125,
+      heightRange: 70,
+      // Thickened ~1.7x: at background scale the old 15-22px trunk rendered
+      // as twigs once `sizeFactorFor`'s 0.6 clamp was applied. A sunken log
+      // needs mass to read as a log rather than a stick.
+      baseWidthMin: 34,
+      baseWidthRange: 14,
+      tipFactor: 0.46,
+      headingBase: -70,
+      headingRange: 30,
+      wanderDeg: 18,
       trunkSegments: 6,
-      rootCountMin: 2,
-      rootCountRange: 2,
-      rootHeadingBase: 6,
-      rootHeadingRange: 20,
-      rootLenMin: 0.26,
-      rootLenRange: 0.26,
-      rootWidthFactor: 0.62,
-      rootSegments: 3,
-      branchCountMin: 3,
+      branchCountMin: 2,
       branchCountRange: 2,
-      forkTMin: 0.3,
-      forkTRange: 0.5,
-      forkAngleMin: 30,
-      forkAngleRange: 40,
-      branchLenMin: 0.32,
+      forkTMin: 0.35,
+      forkTRange: 0.45,
+      forkAngleMin: 35,
+      forkAngleRange: 35,
+      branchLenMin: 0.35,
       branchLenRange: 0.3,
-      branchWidthFactor: 0.46,
+      branchWidthFactor: 0.74,
       branchSegments: 4,
       lowAnchorT: 0.15,
       lowAnchorAngleBase: -100,
       lowAnchorAngleRange: 40,
     },
     anubias: {
-      // From `anubias-a.png` — the one sprite whose subject IS this species.
-      leafDarkColor: "#1e6434",
-      leafMidColor: "#3e8433",
-      leafTipLighten: 0.24,
-      veinColor: "#144023",
+      leafDarkColor: "#206130",
+      leafMidColor: "#3d984b",
+      leafTipLighten: 0.2,
+      veinColor: "#12361b",
       unattachedBaseAngle: -90,
       leafCountMin: 3,
       leafCountRange: 3,
@@ -514,104 +461,109 @@ export const DEFAULT_SCENE_DESIGN: SceneDesign = {
       stemLenRange: 6,
       leafLenMin: 30,
       leafLenRange: 22,
-      leafWidthFactorMin: 0.42,
-      leafWidthFactorRange: 0.12,
+      leafWidthFactorMin: 0.5,
+      leafWidthFactorRange: 0.14,
       rhizomeSpan: 6,
       rhizomeTilt: 1,
       rhizomeWidth: 4,
       stemWidth: 1.4,
       swayHeightFactor: 14,
+      droopPerLeaf: 9,
     },
     vallisneria: {
-      // Ramp lifted off `tall-grass.png` (see this block's palette note): a
-      // strap blade runs deep green in its shaded fold to a near-chartreuse
-      // edge, and it is that VALUE SPAN, not the hue, that reads as a lit
-      // leaf. The old trio spanned barely 15% lightness and all three were
-      // the same blue-green, so a clump read as flat cut paper.
-      color1: "#3d7f1a",
-      color2: "#296719",
-      color3: "#53921c",
-      bladeCountMin: 5,
-      bladeCountRange: 4,
+      color1: "#3a854b",
+      color2: "#2f723f",
+      color3: "#439a5b",
+      bladeCountMin: 4,
+      bladeCountRange: 3,
       heightMin: 180,
       heightRange: 140,
-      leanBase: 5,
-      leanJitter: 7,
-      curveRange: 32,
-      bladeSpacing: 5,
-      // Blades are RIBBONS, not wires. At 2.2 a clump scaled up for the
-      // background canopy came out ~100:1 — thinner than any real vallisneria
-      // and thin enough to alias away against the water. Raised again to 7.5
-      // to match the sprite: `tall-grass.png` is 222x414 carrying ~9 blades,
-      // i.e. roughly 13:1 per blade, against the ~40:1 these were drawing.
-      // That single number is most of why the procedural scene read as wire
-      // where the painted one reads as foliage.
-      widthMin: 7.5,
-      widthRange: 3.5,
+      leanBase: 4,
+      leanJitter: 6,
+      curveRange: 26,
+      bladeSpacing: 7,
+      widthMin: 7,
+      widthRange: 4,
       swayHeightFactor: 90,
     },
     stemBush: {
-      // From `leafy-bush.png`.
-      leafColor1: "#24631c",
-      leafColor2: "#428110",
-      leafColor3: "#1a4c1a",
-      stemColor: "#0f3917",
-      stemCountMin: 5,
-      stemCountRange: 4,
+      leafColor1: "#297139",
+      leafColor2: "#3d984b",
+      leafColor3: "#206130",
+      stemColor: "#12361b",
+      stemCountMin: 4,
+      stemCountRange: 3,
       angleSpreadBase: 14,
       angleSpreadRange: 6,
       stemLenMin: 34,
       stemLenRange: 40,
       leafLenMin: 13,
       leafLenRange: 9,
-      leafWidthFactor: 0.65,
+      leafWidthFactor: 0.62,
       swayHeightFactor: 24,
+      heightFactor: 1.5,
+      nodeSpacing: 0.62,
     },
     seiryuStone: {
-      // Stone ramp from `rock-small.png`'s bare faces — warmer and greener
-      // than the old neutral grey, because in the sprite art even the
-      // unmossed rock carries a green cast bounced off everything around it.
-      darkColor: "#3a4438",
-      midColor: "#576b51",
-      lightColor: "#84876e",
+      darkColor: "#393632",
+      midColor: "#5a554f",
+      lightColor: "#857f79",
       widthMin: 92,
       widthRange: 58,
-      // Rounder than before (was 60+42). Every sprite rock is a DOME —
-      // `rock-huge.png` is a broad rounded hump — where this generator's
-      // low-and-wide jagged wedge read as rubble. The silhouette is still
-      // faceted; it just sits taller relative to its width now.
-      heightMin: 74,
-      heightRange: 48,
-      // More vertices than the original 8-12: at that count the per-vertex
-      // radius jitter below lands on a coarse polygon, so each perturbation
-      // became a visible corner and the stone read as chipped slate. Sampling
-      // the dome more finely lets the same jitter read as surface irregularity
-      // on a rounded boulder — which is the silhouette every sprite rock has.
-      vertexCountMin: 16,
-      vertexCountRange: 6,
-      // Tightened from 0.78+0.44: at that spread the radius could nearly
-      // double between neighbouring vertices, which is what made the
-      // silhouette read as shattered slate rather than a weathered boulder.
-      jitterMin: 0.88,
-      jitterRange: 0.2,
+      heightMin: 60,
+      heightRange: 42,
+      vertexCountMin: 8,
+      vertexCountRange: 4,
+      jitterMin: 0.78,
+      jitterRange: 0.44,
       facetCountMin: 1,
       facetCountRange: 2,
       seamColor: "#e1deda",
-      // Moss ramp from `moss-ball.png` / the mossed crowns of `rock-a.png`.
-      mossDarkColor: "#235705",
-      mossMidColor: "#476d0b",
-      mossLightColor: "#6f9607",
-      mossCoverage: 0.62,
-      mossBlobCountMin: 5,
-      mossBlobCountRange: 4,
-      pebbleCountMin: 2,
-      pebbleCountRange: 3,
-      pebbleRadiusMin: 0.05,
-      pebbleRadiusRange: 0.045,
+      roundness: 0.07,
+      facetSpan: 2,
+      mossColor: "#5f9a4a",
+      mossAmount: 0.45,
+    },
+    // Background boulder: TALLER than wide (the reverse of seiryuStone's
+    // ~1.5:1 slab), rounder (more vertices, less jitter) and much larger, so
+    // a few of them behind the fish read as a lake bed you could swim into
+    // rather than gravel. Colour is a touch cooler and flatter than the
+    // accent stone — distance desaturates, and these sit under the far
+    // layer's 0.45 opacity anyway.
+    boulder: {
+      // Atmospheric perspective, baked into the palette: distance both
+      // DARKENS and tints toward the medium between you and the object, so
+      // these are a desaturated green-grey rather than the accent stone's
+      // neutral grey. Layer opacity alone doesn't do it — grey at 45% over
+      // green still reads as a bright grey object seen through water, which
+      // is what made the first attempt look like a lit mountain range
+      // standing in front of the tank instead of rock receding into it.
+      darkColor: "#2b3531",
+      midColor: "#3e4b45",
+      lightColor: "#55635b",
+      widthMin: 190,
+      widthRange: 120,
+      heightMin: 210,
+      heightRange: 150,
+      // More vertices + less jitter = a rounded, water-worn silhouette
+      // instead of the accent stone's sharp facets.
+      vertexCountMin: 16,
+      vertexCountRange: 6,
+      jitterMin: 0.9,
+      jitterRange: 0.14,
+      facetCountMin: 2,
+      facetCountRange: 3,
+      // Barely-there seams: a crisp bright seam line is a near-field detail
+      // cue and fights the whole point of this profile.
+      seamColor: "#7d8a82",
+      roundness: 0.2,
+      facetSpan: 3,
+      mossColor: "#4c7f50",
+      mossAmount: 0.6,
     },
     substrateMound: {
-      topColor: "#6b5540",
-      bottomColor: "#4a3a29",
+      topColor: "#96875f",
+      bottomColor: "#8a7a5c",
       widthMin: 260,
       widthRange: 140,
       heightMin: 34,
@@ -630,33 +582,27 @@ export const DEFAULT_SCENE_DESIGN: SceneDesign = {
       countRange: 4,
       spreadMin: 60,
       spreadRange: 40,
-      radiusMin: 3,
-      radiusRange: 4,
+      radiusMin: 5,
+      radiusRange: 6,
     },
     kelp: {
-      // From `kelp.png`. The old trio topped out at #1e4932 — so dark that a
-      // clump was a black cutout at any size, which the theme comment in
-      // `nature-scape.ts` describes as reading like "flat dark PLANKS". The
-      // sprite's own kelp is a legible mid-green with a bright lit edge.
-      color1: "#377f30",
-      color2: "#226332",
-      color3: "#539832",
-      // Six-ish fronds, not three. At three, a clump this tall reads as a
-      // few flat dark PLANKS rather than planting — the fronds are ~20:1
-      // aspect and never overlap, so nothing tells you it's a mass. More
-      // fronds at a slightly greater lean/curve spread is what turns it back
-      // into a silhouette you read as foliage.
-      frondCountMin: 5,
-      frondCountRange: 3,
-      heightMin: 430,
-      heightRange: 180,
-      leanMin: 16,
-      leanRange: 36,
-      curveMin: 12,
-      curveRange: 30,
-      widthMin: 20,
-      widthRange: 12,
+      color1: "#2c6a45",
+      color2: "#235a3d",
+      color3: "#37794a",
+      frondCountMin: 3,
+      frondCountRange: 2,
+      heightMin: 560,
+      heightRange: 260,
+      leanMin: 14,
+      leanRange: 30,
+      curveMin: 10,
+      curveRange: 26,
+      widthMin: 30,
+      widthRange: 16,
       swayHeightFactor: 150,
+      wavesMin: 2.4,
+      wavesRange: 1.4,
+      waveAmp: 0.6,
     },
     bloom: {
       petalColor1: "#d98ac4",
@@ -675,11 +621,10 @@ export const DEFAULT_SCENE_DESIGN: SceneDesign = {
       swayHeightFactor: 14,
     },
     cabomba: {
-      // From `cabomba.png`.
-      stalkColor: "#26601e",
-      leafletColor1: "#2d691c",
-      leafletColor2: "#4f921e",
-      leafletColor3: "#1e5715",
+      stalkColor: "#27522c",
+      leafletColor1: "#3b853f",
+      leafletColor2: "#4ea856",
+      leafletColor3: "#2f723a",
       stalkCountMin: 3,
       stalkCountRange: 3,
       heightMin: 170,
@@ -688,47 +633,40 @@ export const DEFAULT_SCENE_DESIGN: SceneDesign = {
       leanJitter: 6,
       curveRange: 22,
       stalkSpacing: 6,
-      stalkWidthMin: 1.6,
-      stalkWidthRange: 0.6,
+      stalkWidthMin: 2.2,
+      stalkWidthRange: 0.8,
       leafletLenMin: 10,
-      leafletLenRange: 7,
-      whorlNeedleCountMin: 4,
-      whorlNeedleCountRange: 3,
-      whorlArcDeg: 74,
+      leafletLenRange: 6,
       swayHeightFactor: 110,
     },
     sword: {
-      // From `grass-spiky.png` — the spiky strap-leaf sprite this species is
-      // the procedural equivalent of.
-      leafDarkColor: "#1d5314",
-      leafMidColor: "#458517",
-      leafTipLighten: 0.24,
-      veinColor: "#12360c",
+      leafDarkColor: "#164e22",
+      leafMidColor: "#4aab5a",
+      leafTipLighten: 0.22,
+      veinColor: "#0f3618",
       leafCountMin: 5,
       leafCountRange: 4,
-      spreadMin: 7,
-      spreadRange: 3,
-      angleJitter: 10,
-      leafLenMin: 55,
+      spreadMin: 10,
+      spreadRange: 4,
+      angleJitter: 8,
+      leafLenMin: 70,
       leafLenRange: 40,
-      leafWidthFactorMin: 0.16,
-      leafWidthFactorRange: 0.06,
+      leafWidthFactorMin: 0.2,
+      leafWidthFactorRange: 0.07,
       droopMin: 6,
       droopRange: 10,
       swayHeightFactor: 20,
     },
     carpet: {
-      // From `moss-ball.png` — a tight mound of small bright leaves, which is
-      // exactly what a carpet clump is.
-      leafColor1: "#476d0b",
-      leafColor2: "#235705",
-      leafColor3: "#6f9607",
-      clumpCountMin: 6,
-      clumpCountRange: 6,
-      leafRadiusMin: 2,
-      leafRadiusRange: 2,
-      spreadMin: 26,
-      spreadRange: 24,
+      leafColor1: "#4b9a4c",
+      leafColor2: "#3c8644",
+      leafColor3: "#5ea654",
+      clumpCountMin: 13,
+      clumpCountRange: 5,
+      leafRadiusMin: 3.4,
+      leafRadiusRange: 2.6,
+      spreadMin: 58,
+      spreadRange: 26,
       heightMax: 16,
     },
     rotala: {
@@ -736,65 +674,55 @@ export const DEFAULT_SCENE_DESIGN: SceneDesign = {
       leafColor2: "#a84332",
       leafColor3: "#d97b5f",
       stemColor: "#7a2e22",
-      stemCountMin: 5,
-      stemCountRange: 4,
+      stemCountMin: 3,
+      stemCountRange: 3,
       angleSpreadBase: 12,
       angleSpreadRange: 5,
       stemLenMin: 30,
       stemLenRange: 34,
       leafLenMin: 11,
       leafLenRange: 8,
-      leafWidthFactor: 0.55,
+      leafWidthFactor: 0.5,
       swayHeightFactor: 22,
+      heightFactor: 1.9,
+      nodeSpacing: 0.58,
     },
   },
   lighting: { dirX: -0.45, dirY: -0.89, formDarken: 0.3, formLighten: 0.16 },
-  // PLANT AND HARDSCAPE COLOURS ABOVE ARE SAMPLED FROM THE SPRITE ART, not
-  // chosen by eye. Every ramp cites the `assets/images/scene/*.png` it came
-  // from; they were read out of the actual pixels (opaque-only, by luminance
-  // percentile) so the procedural mode and the painted mode agree on what a
-  // plant is coloured like. Two properties of that art carry the look, and
-  // both are easy to undo by accident:
+  contact: { radiusFactor: 1.15, strength: 0.34, squash: 0.3 },
+  // Freshwater-pond palette, not a tropical marine one — the whole scene is
+  // aimed at the soft, hand-illustrated "cozy pond" look (Pondlife and that
+  // genre) rather than the saturated cartoon reef `scene.png` still shows.
   //
-  //   - YELLOW-GREEN, not blue-green. Every sampled leaf highlight has a
-  //     blue channel near zero (#92bf18, #b1cc0c, #71a70c). The palette this
-  //     replaced was built on spring-greens like #3d984b/#439a5b, whose blue
-  //     channel is 3-4x higher — that one difference is most of why the
-  //     generated scene read cold and synthetic beside the painted one.
-  //   - A WIDE VALUE SPAN per species. The sampled ramps run from a deep
-  //     shadow (~#1a4c1a) to a near-chartreuse lit edge (~#71a70c). The old
-  //     trios spanned barely 15% lightness, so form shading had nothing to
-  //     work with and every leaf read flat.
-  //
-  // The WATER below is deliberately NOT sampled from the sprites: it stays
-  // the softer freshwater-pond gradient (green, not cyan; low top-to-bottom
-  // contrast, so a shallow pond rather than a deep tank). Sprite mode has its
-  // own brighter cyan water in `render/sprite-layers.tsx`; the two art modes
-  // are allowed to disagree about the WATER even while agreeing about plants.
-  water: { top: "#7ac8b6", mid: "#3d8f8a", bottom: "#1a4950" },
+  // Three things carry that read, and they're easy to undo by accident:
+  //   - GREEN, not cyan. A pond is algal water over silt; the original top
+  //     stop (#2f86ab) was a reef blue, and the first pass at this only got
+  //     as far as teal (#7ac8b6) — still a saltwater colour. The reference
+  //     is frankly green, warm and golden near the surface.
+  //   - LOW top-to-bottom contrast. A pond is shallow, so the bottom stop is
+  //     a readable deep teal, NOT the old near-black (#08202e). That darkness
+  //     bought depth in a deep-tank look and fights a shallow one.
+  //   - Nothing fully saturated. Every plant green below is pulled ~15% out
+  //     of saturation and rotated toward yellow-green; hardscape is warmed
+  //     off blue-grey. Storybook art reads soft because its palette is soft,
+  //     not because its edges are.
+  water: { top: "#74c9a4", mid: "#2f9280", bottom: "#14544e" },
   substrate: {
-    top: "#c8b48c",
-    bottom: "#8b7a58",
+    // Muddier and darker than a tank's play sand — a pond bottom is silt
+    // and leaf litter, and a bright sand strip under a dim green background
+    // reads as the floor of a lit glass box.
+    top: "#8a7a5c",
+    bottom: "#584c39",
     grainStrength: 0.04,
     speckleDensity: 0.1,
     speckleColor: "#5a4d38",
   },
-  bubbles: { count: 18, spriteSize: 15 },
+  bubbles: { count: 14, spriteSize: 28 },
   layers: {
     opacityFar: 0.45,
     opacityBack: 0.7,
-    opacityBackMid: 0.85,
     opacityMid: 1,
-    opacityFrontMid: 1,
     opacityFront: 1,
-    opacityFrontMost: 1,
-    hazeFar: 0.62,
-    hazeBack: 0.4,
-    hazeBackMid: 0.24,
-    hazeMid: 0.1,
-    hazeFrontMid: 0.04,
-    hazeColor: "#3d99b8",
-    hazeOpacityRelief: 0.4,
     currentLean: 0.05,
     parallaxAmplitude: 14,
     parallaxPeriodSec: 48,

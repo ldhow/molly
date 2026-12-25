@@ -3,7 +3,7 @@ import { useFrameCallback, useSharedValue, type SharedValue } from "react-native
 
 import { initV2SwimState, stepV2Swim, type V2SwimState, type V2WanderBox } from "./swim";
 
-export type { V2WanderBox } from "./swim";
+export type { RoamArea, V2WanderBox } from "./swim";
 
 interface Options {
   box: V2WanderBox;
@@ -27,6 +27,8 @@ export interface V2Swim {
   /** Longitudinal roll into the turn — NOT the old model's screen-space "bank". */
   roll: SharedValue<number>;
   speedNorm: SharedValue<number>;
+  /** Tail effort 0..1 — kicks up while accelerating, dies away in a glide. See `swim.ts`. */
+  effort: SharedValue<number>;
   beatPhase: SharedValue<number>;
 }
 
@@ -53,6 +55,7 @@ export function useV2Swim({
   const pitch = useSharedValue(0);
   const roll = useSharedValue(0);
   const speedNorm = useSharedValue(0);
+  const effort = useSharedValue(0);
   const beatPhase = useSharedValue(state.value.beatPhase);
 
   const boxRef = useSharedValue(box);
@@ -90,6 +93,7 @@ export function useV2Swim({
     pitch.value = s.pitch;
     roll.value = s.roll;
     speedNorm.value = s.speedNorm;
+    effort.value = s.effort;
     beatPhase.value = s.beatPhase;
   }, false);
 
@@ -99,5 +103,5 @@ export function useV2Swim({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [enabled, box.minX, box.maxX, box.minY, box.maxY]);
 
-  return { x, y, z, yaw, pitch, roll, speedNorm, beatPhase };
+  return { x, y, z, yaw, pitch, roll, speedNorm, effort, beatPhase };
 }

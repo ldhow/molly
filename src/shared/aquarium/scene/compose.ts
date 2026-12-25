@@ -10,10 +10,11 @@ import { generateAnubias } from "./gen/anubias";
 import { generateBloom } from "./gen/bloom";
 import { generateCabomba } from "./gen/cabomba";
 import { generateCarpet } from "./gen/carpet";
+import { generateClayPot, generateMossBall, generateTreasureChest } from "./gen/ornaments";
 import { generateDriftwood } from "./gen/driftwood";
 import { generateKelp } from "./gen/kelp";
 import { generateRotala, generateStemBush, generateVallisneria } from "./gen/plants";
-import { generateSeiryuStone } from "./gen/rock";
+import { generateBoulder, generateSeiryuStone } from "./gen/rock";
 import { generatePebbles, generateSubstrateMound } from "./gen/substrate";
 import { generateSwordPlant } from "./gen/sword";
 import type { Anchor, Generator, SceneLayer, SceneTheme, SpeciesId } from "./types";
@@ -24,6 +25,7 @@ const GENERATORS: Record<SpeciesId, Generator> = {
   vallisneria: generateVallisneria,
   stemBush: generateStemBush,
   seiryuStone: generateSeiryuStone,
+  boulder: generateBoulder,
   substrateMound: generateSubstrateMound,
   pebbles: generatePebbles,
   kelp: generateKelp,
@@ -32,10 +34,15 @@ const GENERATORS: Record<SpeciesId, Generator> = {
   sword: generateSwordPlant,
   carpet: generateCarpet,
   rotala: generateRotala,
+  mossBall: generateMossBall,
+  clayPot: generateClayPot,
+  treasureChest: generateTreasureChest,
 };
 
 export interface PlacedPiece {
   key: string;
+  /** The placement's own `id`, when it has one — how the Decorate screen finds a user's piece. */
+  placementId?: string;
   species: SpeciesId;
   layer: SceneLayer;
   /** World pixel position of this piece's own local origin (its base). */
@@ -89,6 +96,22 @@ export function sizeFactorFor(canvasWidth: number, canvasHeight: number): number
 }
 
 /**
+ * Where each band stands on the bed, as a fraction of the sand's depth below
+ * the substrate line. The bed is seen at a shallow angle, so nearer things
+ * stand lower on it; planting every band on the one line lined the whole
+ * scene up like ornaments on a shelf.
+ */
+const LAYER_DROP: Record<SceneLayer, number> = {
+  far: 0,
+  back: 0,
+  backMid: 0.05,
+  mid: 0.1,
+  frontMid: 0.2,
+  front: 0.3,
+  frontMost: 0.42,
+};
+
+/**
  * `xFraction`/`yFraction` are normalized to canvas size; `substrateY` is
  * where decor bases sit (the top of the sand band).
  */
@@ -99,44 +122,43 @@ export function composeScene(
   substrateY: number,
 ): ComposedScene {
   const sizeFactor = sizeFactorFor(canvasWidth, canvasHeight);
-  const anchorsById = new Map<
-    string,
-    { anchors: Anchor[]; worldX: number; worldY: number; scale: number }
-  >();
+  const anchorsById = new Map<string, { anchors: Anchor[]; worldX: number; worldY: number }>();
   const pieces: PlacedPiece[] = [];
 
   for (const placement of theme.placements) {
     const generator = GENERATORS[placement.species];
-    const scale = placement.scale * sizeFactor;
+    let scale = placement.scale * sizeFactor;
     let worldX = placement.xFraction * canvasWidth;
-    // `yLift` scales with the decor, not the canvas — a lifted far-layer
-    // piece has to keep its offset proportional to its own size or the bank
-    // it forms detaches from the sand line on a short canvas.
-    let worldY = substrateY - (placement.yLift ?? 0) * sizeFactor;
+    let worldY = substrateY + LAYER_DROP[placement.layer] * (canvasHeight - substrateY);
     let attachTo: Anchor | undefined;
 
     if (placement.attachToId) {
       const target = anchorsById.get(placement.attachToId);
       const anchor = target?.anchors[placement.anchorIndex ?? 0];
       if (target && anchor) {
-        worldX = target.worldX + anchor.x * target.scale;
-        worldY = target.worldY + anchor.y * target.scale;
+        // Anchors come back already scaled — generators build at `scale`.
+        worldX = target.worldX + anchor.x;
+        worldY = target.worldY + anchor.y;
         attachTo = { x: 0, y: 0, angleDeg: anchor.angleDeg };
       }
     }
 
-    const generated = generator({
-      seed: placement.seed,
-      scale,
-      attachTo,
-      mirror: placement.mirror,
-    });
+    const build = () =>
+      generator({ seed: placement.seed, scale, attachTo, mirror: placement.mirror });
+    let generated = build();
+    const maxHeight = (placement.maxHeightFraction ?? Infinity) * substrateY;
+    const drawnHeight = -generated.bbox.y;
+    if (drawnHeight > maxHeight) {
+      scale *= maxHeight / drawnHeight;
+      generated = build();
+    }
     if (placement.id) {
-      anchorsById.set(placement.id, { anchors: generated.anchors, worldX, worldY, scale });
+      anchorsById.set(placement.id, { anchors: generated.anchors, worldX, worldY });
     }
 
     pieces.push({
       key: `${placement.species}-${placement.id ?? pieces.length}`,
+      placementId: placement.id,
       species: placement.species,
       layer: placement.layer,
       worldX,

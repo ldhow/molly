@@ -15,7 +15,7 @@ import { Modal, Pressable, StyleSheet, Text, useWindowDimensions, View } from "r
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { TankView } from "@/shared/components/tank/tank-view";
-import { palette, radius, spacing } from "@/shared/constants/theme";
+import { fonts, palette, radius, spacing } from "@/shared/constants/theme";
 import { getSpeciesDef } from "@/shared/creature/catalog";
 import type { SpeciesId } from "@/shared/creature/types";
 import { formatRarity, RARITY_COLORS } from "@/shared/fish/rarity";
@@ -178,9 +178,6 @@ export function SwimPreviewSheet({
                 // full scene at this size reads as a cramped tank rather than
                 // a specimen view.
                 background="plain"
-                // The whole point of this sheet is the 2D swim model, and 3D
-                // has no art for five of the six species — see `force2D`.
-                force2D
                 style={StyleSheet.absoluteFill as never}
                 fish={[target.fish]}
               />
@@ -225,6 +222,7 @@ export function SwimPreviewSheet({
               <Pressable
                 style={({ pressed }) => [styles.close, pressed && styles.pressed]}
                 onPress={onClose}
+                accessibilityRole="button"
               >
                 <Text style={styles.closeText}>Close</Text>
               </Pressable>
@@ -260,9 +258,9 @@ const styles = StyleSheet.create({
   side: { paddingBottom: spacing.md },
   sideRow: { flex: 1, justifyContent: "space-between", paddingBottom: spacing.lg },
   meta: { paddingHorizontal: spacing.lg, paddingTop: spacing.md, gap: spacing.xs / 2 },
-  title: { color: palette.text, fontSize: 18, fontWeight: "700" },
-  rarity: { fontSize: 11, fontWeight: "800" },
-  subtitle: { color: palette.textFaint, fontSize: 12, lineHeight: 17 },
+  title: { color: palette.text, fontFamily: fonts.display, fontSize: 22, lineHeight: 30 },
+  rarity: { fontSize: 14, fontWeight: "700" },
+  subtitle: { color: palette.textDim, fontSize: 15, lineHeight: 21 },
   actions: {
     flexDirection: "row",
     // Wraps rather than overflowing: the dev spawn button plus Close is wider
@@ -284,11 +282,11 @@ const styles = StyleSheet.create({
   },
   spawnText: { color: palette.accent, fontSize: 13, fontWeight: "700" },
   close: {
-    borderWidth: 1,
-    borderColor: palette.border,
+    minHeight: 48,
+    justifyContent: "center",
+    backgroundColor: palette.surfaceAlt,
     borderRadius: radius.pill,
     paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.xs,
   },
-  closeText: { color: palette.text, fontSize: 13, fontWeight: "700" },
+  closeText: { color: palette.text, fontSize: 16, fontWeight: "600" },
 });

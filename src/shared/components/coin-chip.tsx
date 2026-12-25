@@ -1,29 +1,38 @@
 import { StyleSheet, Text, View } from "react-native";
 
-import { palette, radius, spacing } from "@/shared/constants/theme";
+import { fonts, palette, radius, spacing } from "@/shared/constants/theme";
 import { useCoinBalance } from "@/shared/hooks/use-coin-balance";
 
-/** Ambient balance readout — the "focus earns money" reminder, shown on the
- *  Tank header and next to the Focus home streak chip. */
+import { Icon } from "./icon";
+
 export function CoinChip() {
   const { balance, isLoading } = useCoinBalance();
   if (isLoading) return null;
 
   return (
-    <View style={styles.chip}>
-      <Text style={styles.text}>🪙 {balance}</Text>
+    <View style={styles.chip} accessible accessibilityLabel={`${balance} coins`}>
+      <Icon name="coin" size={20} />
+      <Text style={styles.text}>{balance.toLocaleString()}</Text>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   chip: {
-    backgroundColor: palette.surface,
-    borderColor: palette.border,
-    borderWidth: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    backgroundColor: palette.scrim,
     borderRadius: radius.pill,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
+    paddingLeft: spacing.sm,
+    paddingRight: spacing.md - 2,
+    height: 36,
   },
-  text: { color: palette.warning, fontWeight: "700" },
+  text: {
+    color: palette.accent,
+    fontFamily: fonts.display,
+    fontSize: 17,
+    lineHeight: 24,
+    fontVariant: ["tabular-nums"],
+  },
 });

@@ -9,18 +9,10 @@
 import type { Node } from "@/shared/aquarium/core/ir";
 
 /**
- * "far" sits behind everything else — dim distant silhouettes, no fish
- * band, exempt from the composition invariants exactly like "back".
- *
- * "back" / "mid" / "front" are the three tiers the AUTHORED themes and the
- * procedural backdrop fill use; "backMid" / "frontMid" / "frontMost" are
- * three additional depth tiers for user-placed decor (the Decor Store),
- * giving 6 placeable tiers total instead of 3. They're pure ADDITIONS to
- * this union, not renames — nothing authored ever needs to reference them,
- * so `nature-scape.ts`, `nature-scape-sprites.ts`, `backdrop*.ts`, and
- * `verify-aquarium.ts` needed zero literal changes when these were added.
- * Draw/parallax/depth order, farthest to nearest: far, back, backMid, mid,
- * frontMid, front, frontMost.
+ * Depth bands, farthest to nearest — also the draw order. "far" is backdrop
+ * only: no fish band, and never a slot for user-placed decor. The other six
+ * are where fish swim and where the Decor Store's items can stand; the
+ * authored theme itself only uses far/back/mid/front.
  */
 export type SceneLayer = "far" | "back" | "backMid" | "mid" | "frontMid" | "front" | "frontMost";
 
@@ -30,6 +22,7 @@ export type SpeciesId =
   | "vallisneria"
   | "stemBush"
   | "seiryuStone"
+  | "boulder"
   | "substrateMound"
   | "pebbles"
   | "kelp"
@@ -37,7 +30,10 @@ export type SpeciesId =
   | "cabomba"
   | "sword"
   | "carpet"
-  | "rotala";
+  | "rotala"
+  | "mossBall"
+  | "clayPot"
+  | "treasureChest";
 
 /** A point on an already-placed piece of decor that another piece can mount to. */
 export interface Anchor {
@@ -75,16 +71,6 @@ export interface Placement {
   xFraction: number;
   scale: number;
   seed: number;
-  /**
-   * Px ABOVE the substrate line (pre-`sizeFactor`) this piece's base sits at
-   * — the far band's receding bank in `scene/backdrop.ts`. Restricted to
-   * `far` by convention: `render/aquarium-canvas.tsx` turns every
-   * back/mid/front piece >=34px tall into a `sim/crawl.ts` climb prop, and a
-   * lifted prop would hand a snail a stem whose base floats off the sand. No
-   * fish band ever occupies `far` (`bandOf`), so its props are collected and
-   * never read.
-   */
-  yLift?: number;
   /** Index into this placement's own generated anchors that a later placement can reference. */
   attachToId?: string;
   /** This placement's own id, so a later one can `attachToId` it. */
@@ -93,6 +79,13 @@ export interface Placement {
   anchorIndex?: number;
   /** Horizontal flip — see `GeneratorArgs.mirror`. */
   mirror?: boolean;
+  /**
+   * Hard ceiling on drawn height, as a fraction of the water column. A piece
+   * sized for a tall portrait column becomes a wall in a short landscape one
+   * (`sizeFactorFor` clamps to the same floor for both); this caps the few
+   * pieces that are deliberately large.
+   */
+  maxHeightFraction?: number;
 }
 
 export interface SwimLane {

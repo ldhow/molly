@@ -14,6 +14,7 @@ import type { ColorDef, PatternTuning, RarityTier, ShimmerKind } from "@/shared/
 import { lighten, rgba } from "@/shared/lib/color";
 import { makeRng } from "@/shared/lib/rng";
 
+import { inkPrimitives } from "./ink";
 import type { AquariumPattern } from "./pattern-defs";
 import type { Curve1D } from "./profile";
 
@@ -150,6 +151,9 @@ export function patternPrimitives(
     case "solid":
       return out;
 
+    case "ink":
+      return inkPrimitives(id, pattern, geom, seed);
+
     case "spots": {
       const density = pattern.density ?? 1;
       const scale = pattern.scale ?? 1;
@@ -168,20 +172,7 @@ export function patternPrimitives(
           clip: bodyD,
         });
       }
-      if (pattern.onFins) {
-        const finCount = Math.max(1, Math.round(5 * density));
-        for (let i = 0; i < finCount; i++) {
-          const cx = lerp(rear + 6, rear + 22, rng());
-          const cy = lerp(-14, 14, rng());
-          const r = lerp(1.6, 3.2, rng()) * scale;
-          out.push({
-            kind: "path",
-            d: blobPath(cx, cy, r, r, wobble, rng),
-            paint: solid(pattern.color, 0.72),
-            blur: 0.8,
-          });
-        }
-      }
+      // `onFins` is drawn by `bake-fish.ts`, which has the fin geometry.
       return out;
     }
 
@@ -385,11 +376,12 @@ export function patternPrimitives(
 
       if (pattern.style === "koi") {
         const bodyLen = rear - nx;
-        patch(blob(nx + bodyLen * 0.2, -3, bodyLen * 0.17, bodyLen * 0.2, 0.16), primary, 0.82);
+        patch(blob(nx + bodyLen * 0.1, -2, bodyLen * 0.24, bodyLen * 0.26, 0.2), primary, 0.9);
+        patch(blob(X(0.56), Yb(0.72), 10, 6, 0.4), primary, 0.88);
         out.push(
           ...drawStripe(id, secondary ?? "#1c1e24", "clean", pattern, geom, material, seed, {
             minWidth: 1.5,
-            maxWidth: 3.0,
+            maxWidth: 2.6,
             includedHead: false,
           }),
         );
@@ -533,7 +525,9 @@ export function shimmerPrimitive(
     d:
       `M ${f(start.x)} ${f(start.y)} C ${f(X(0.391))} ${f(Y(0.861))} ${f(X(0.621))} ${f(Y(0.738))} ${f(end.x)} ${f(end.y)} ` +
       `C ${f(X(0.621))} ${f(Y(0.369))} ${f(X(0.391))} ${f(Y(0.492))} ${f(start.x)} ${f(Y(0.451))} Z`,
-    paint: { type: "linear", from: start, to: end, stops, opacity },
+    paint: { type: "linear", from: start, to: end, stops, opacity: opacity * 0.7 },
+    blend: "screen",
+    blur: 2,
     clip: bodyD,
   };
   if (kind !== "iridescent") return { base, accents: [] };
@@ -567,7 +561,7 @@ export function sparklePrimitives(geom: PigmentGeom, tier: RarityTier, seed: num
   }));
   const out: Node[] = [];
   for (const { x, y } of spots) {
-    const r = lerp(2.6, 3.8, rng());
+    const r = lerp(1.7, 2.6, rng());
     const rot = lerp(0, 45, rng());
     out.push({
       kind: "path",
@@ -591,47 +585,28 @@ export function sparklePrimitives(geom: PigmentGeom, tier: RarityTier, seed: num
   return out;
 }
 
-const SCALE_COLS = 18;
-const SCALE_ROWS = 8;
+const SCALE_ROWS = 11;
+/** Scale spacing along the body, local units. */
+const SCALE_PITCH = 4.3;
+/** Scales start behind the gill cover — a fish's face is bare skin. */
+const SCALE_U_START = 0.27;
+const OPACITY_LEVELS = 6;
+
+const smooth = (lo: number, hi: number, v: number) => {
+  const t = Math.max(0, Math.min(1, (v - lo) / (hi - lo)));
+  return t * t * (3 - 2 * t);
+};
 
 /**
- * How strongly a scale plate reads at depth `v` (0 = top of the back, 1 =
- * bottom of the belly).
+ * Overlapping scales (vảy cá), laid out in body-relative `(u, v)` so rows
+ * follow the contour and converge at the peduncle. Each scale is a crescent
+ * opening toward the head, because a scale's free edge points at the tail.
  *
- * Placement was already body-relative and correct, but every one of the ~300
- * arcs was painted at the SAME opacity, which is what turned good geometry
- * into patterned wallpaper. A scale is only visible where light rakes across
- * it: strongest on the upper flank under the specular, fading over the dark
- * dorsal, and near-invisible on the belly, which on a real fish is smooth
- * silver. This is a light response, so it peaks where `bake-fish.ts` puts the
- * gloss lobe rather than at the geometric middle of the body.
- */
-function scaleVisibility(u: number, v: number): number {
-  const weight = Math.max(0, 1 - Math.abs(v - 0.35) / 0.62) ** 1.4;
-  // A fish has no body scales on its snout or operculum — the head is smooth
-  // plate and skin. Rows used to run straight over the face, which put a
-  // scale texture across exactly the area the eye reads as "head".
-  const head = Math.min(1, Math.max(0, (u - 0.2) / 0.16));
-  return (0.25 + 1.15 * weight) * head;
-}
-
-/**
- * Overlapping scale plates (vảy cá) across the trunk — the fish's skin
- * texture.
+ * Per scale: a dark free edge, a lit arc just inside its upper half, and on
+ * some a faint flat tint, so the flank shimmers unevenly like real skin.
  *
- * Placement is body-relative `(u, v)`, per this file's header contract: `u`
- * runs nose->peduncle along `geom.length`, `v` runs top->bottom between
- * `topAt(u)` and `bottomAt(u)`. An earlier version laid a uniform grid over
- * the trunk's BOUNDING BOX instead, which gave dead-straight rows of
- * identically-sized scales — a rectangular texture stretched over a
- * non-rectangular animal. Reading the contour curves makes the rows bow with
- * the belly and converge at the peduncle, and lets each scale shrink with
- * the local body depth, the way a real fish's do toward the head and tail.
- *
- * Each plate is drawn TWICE: a dark arc for the free margin, and a lighter
- * arc lifted just inside it for the lit upper surface of the plate below.
- * One arc alone reads as a row of dashes; the pair is what reads as
- * overlap, which is the whole point of drawing scales at all.
+ * Arcs are merged into one path per opacity level. There are ~200 scales;
+ * one paint per arc would be ~600 draws for the same pixels.
  */
 export function scalePrimitives(
   def: ColorDef,
@@ -641,81 +616,93 @@ export function scalePrimitives(
   seed: number,
 ): Node[] {
   const rng = makeRng(seededKey(`scales-${def.id}`, seed));
-  const colU = 1 / SCALE_COLS;
-  // Depth at the deepest point, as the reference every local depth tapers
-  // against — `halfHeight` is the body's own half-depth, so twice it is the
-  // full depth the mid-trunk scales are sized for.
-  const refDepth = geom.halfHeight * 2;
-  const children: Node[] = [];
+  const dark: string[] = Array.from({ length: OPACITY_LEVELS }, () => "");
+  const lit: string[] = Array.from({ length: OPACITY_LEVELS }, () => "");
+  const plates: string[] = Array.from({ length: OPACITY_LEVELS }, () => "");
+  const put = (into: string[], strength: number, d: string) => {
+    const level = Math.min(OPACITY_LEVELS - 1, Math.floor(strength * OPACITY_LEVELS));
+    if (level >= 0) into[level] += `${d} `;
+  };
+
+  const du = SCALE_PITCH / geom.length;
+  const point = (u: number, v: number): XY => {
+    const cu = Math.min(1, u);
+    return {
+      x: geom.x0 + u * geom.length,
+      y: lerp(-geom.topAt(cu), geom.bottomAt(cu), v),
+    };
+  };
 
   for (let r = 0; r < SCALE_ROWS; r++) {
-    const rowOffset = r % 2 === 0 ? 0 : colU / 2;
-    for (let c = -1; c <= SCALE_COLS; c++) {
-      const u = (c + 0.5) * colU + rowOffset;
-      if (u < 0 || u > 1) continue;
-      const top = -geom.topAt(u);
-      const bot = geom.bottomAt(u);
-      const localDepth = bot - top;
-      if (localDepth <= 0) continue;
+    const v = (r + 0.5) / SCALE_ROWS;
+    for (let u = SCALE_U_START + (r % 2 ? du / 2 : 0); u < 1.05; u += du) {
+      const p = point(u, v);
+      const q = point(u + du, v);
+      const flow = Math.hypot(q.x - p.x, q.y - p.y) || 1;
+      const tx = (q.x - p.x) / flow;
+      const ty = (q.y - p.y) / flow;
+      const depth = geom.topAt(Math.min(1, u)) + geom.bottomAt(Math.min(1, u));
+      const half = (depth / SCALE_ROWS) * 0.58;
+      const reach = SCALE_PITCH * 0.95;
+      // (along the body, across it) -> local point.
+      const loc = (along: number, across: number) =>
+        `${(p.x + tx * along - ty * across).toFixed(2)} ${(p.y + ty * along + tx * across).toFixed(2)}`;
+      const arc = `M ${loc(0, -half)} Q ${loc(reach, -half * 0.75)} ${loc(reach, 0)} Q ${loc(reach, half * 0.75)} ${loc(0, half)}`;
 
-      const cx = geom.x0 + u * geom.length;
-      const v = (r + 0.5) / SCALE_ROWS + lerp(-1, 1, rng()) * 0.02;
-      const cy = lerp(top, bot, v);
-
-      // Taper toward nose and peduncle, but not all the way to nothing —
-      // scales get smaller at the ends, they don't vanish.
-      const taper = lerp(0.5, 1, Math.min(1, localDepth / refDepth));
-      const w = geom.length * colU * lerp(0.9, 1.12, rng()) * taper;
-      const arc = (localDepth / SCALE_ROWS) * 0.55 * lerp(0.8, 1.2, rng());
-
-      const angle = toRad(curvatureTangentDeg(geom, cx, cy));
-      const cosA = Math.cos(angle);
-      const sinA = Math.sin(angle);
-      const rot = (lx: number, ly: number): XY => ({
-        x: cx + lx * cosA - ly * sinA,
-        y: cy + lx * sinA + ly * cosA,
-      });
-      // Quadratic bow: the control point sits at 2x the apex offset, so the
-      // curve's midpoint lands at `arc`.
-      const bow = (lift: number) => {
-        const p0 = rot(-w / 2, -lift);
-        const ctl = rot(0, arc * 2 - lift);
-        const p2 = rot(w / 2, -lift);
-        return `M ${f(p0.x)} ${f(p0.y)} Q ${f(ctl.x)} ${f(ctl.y)} ${f(p2.x)} ${f(p2.y)}`;
-      };
-
-      const contrast = material.patternContrast * scaleVisibility(u, v);
-      children.push({
-        kind: "path",
-        d: bow(0),
-        paint: {
-          type: "solid",
-          color: "#000000",
-          opacity: Math.min(1, lerp(0.09, 0.15, rng()) * contrast),
-        },
-        stroke: { width: w * 0.11 },
-      });
-      children.push({
-        kind: "path",
-        d: bow(arc * 0.75),
-        paint: {
-          type: "solid",
-          color: "#ffffff",
-          opacity: Math.min(1, lerp(0.05, 0.09, rng()) * contrast),
-        },
-        stroke: { width: w * 0.085 },
-      });
+      // Fades in behind the gill and thins out over the pale belly.
+      const presence =
+        smooth(SCALE_U_START - 0.02, SCALE_U_START + 0.12, u) * (1 - 0.65 * smooth(0.6, 1, v));
+      put(dark, presence * lerp(0.7, 1, rng()), arc);
+      put(
+        lit,
+        presence * lerp(0.4, 1, rng()) * (1 - 0.6 * v),
+        `M ${loc(reach * 0.25, -half * 0.72)} Q ${loc(reach * 0.78, -half * 0.55)} ${loc(reach * 0.78, half * 0.1)}`,
+      );
+      const plate = rng();
+      if (plate > 0.62) put(plates, presence * ((plate - 0.62) / 0.38), `${arc} Z`);
     }
   }
 
-  // ONE clipped group, not one clip per arc: `emit.ts` emits a
-  // save/clipPath/restore for every node carrying `clip`, and there are
-  // ~300 arcs here. Clipping the group instead costs a single clip for all
-  // of them — fewer clip operations than the old single-arc version had.
+  const contrast = material.patternContrast;
+  const children: Node[] = [];
+  for (let level = 0; level < OPACITY_LEVELS; level++) {
+    const k = (level + 1) / OPACITY_LEVELS;
+    if (plates[level]) {
+      children.push({
+        kind: "path",
+        d: plates[level],
+        blend: "screen",
+        paint: { type: "solid", color: "#ffffff", opacity: k * (0.1 + material.gloss * 0.35) },
+      });
+    }
+    if (dark[level]) {
+      children.push({
+        kind: "path",
+        d: dark[level],
+        paint: { type: "solid", color: "#0e0c2a", opacity: Math.min(1, k * 0.27 * contrast) },
+        stroke: { width: 0.6 },
+      });
+    }
+    if (lit[level]) {
+      children.push({
+        kind: "path",
+        d: lit[level],
+        blend: "screen",
+        paint: { type: "solid", color: "#ffffff", opacity: Math.min(1, k * 0.36 * contrast) },
+        stroke: { width: 0.55 },
+      });
+    }
+  }
+  // One clipped group: `emit.ts` clips per node that carries `clip`.
   return [{ kind: "group", clip: bodyD, children }];
 }
 
-const drawStripe = (
+/**
+ * Vertical bars that wrap the body: each follows the contour from the back
+ * down, bows toward the tail across the fattest part of the flank, and
+ * tapers to a rounded point — brush strokes, not wedges.
+ */
+function drawStripe(
   id: string,
   stripeColor: string,
   style: "clean" | "broken",
@@ -723,140 +710,73 @@ const drawStripe = (
   geom: PigmentGeom,
   material: Material,
   seed: number,
-  options?: {
-    minWidth?: number;
-    maxWidth?: number;
-    includedHead?: boolean;
-  },
-) => {
-  const out: Node[] = [];
-  const { includedHead = true, minWidth = 3.5, maxWidth = 7.0 } = options ?? {};
+  options?: { minWidth?: number; maxWidth?: number; includedHead?: boolean },
+): Node[] {
+  const { includedHead = true, minWidth = 2.4, maxWidth = 3.9 } = options ?? {};
   const rng = makeRng(seededKey(`pattern-${id}`, seed));
-  const bodyD = geom.d;
-  const solid = (color: string, opacity = 1): Paint => ({
-    type: "solid",
-    color,
-    opacity: Math.min(1, opacity * material.patternContrast),
-  });
-  const top = geom.backPeak.y;
-  const bot = geom.bellyLow.y;
-  const rear = geom.peduncleTop.x;
-
-  const density = tuning.density ?? 1;
   const scale = tuning.scale ?? 1;
   const randomness = tuning.randomness ?? 1;
-  const clean = style === "clean";
-  const barCount = Math.max(3, Math.round(7 * density));
+  const count = Math.max(3, Math.round(8 * (tuning.density ?? 1)));
+  const uStart = includedHead ? 0.27 : 0.36;
+  const uEnd = 0.96;
+  const step = (uEnd - uStart) / (count - 1);
 
-  const skelStart = lerp(geom.nose.x, rear, includedHead ? 0 : 0.25);
-  const skelEnd = lerp(geom.nose.x, rear, 0.77);
-
-  const skeleton: number[] = [];
-
-  const baseSpacing = (skelEnd - skelStart) / Math.max(1, barCount - 1);
-
-  let currentX = skelStart;
-
-  for (let i = 0; i < barCount; i++) {
-    skeleton.push(currentX);
-
-    if (i < barCount - 1) {
-      const spacingRandom = lerp(0.65, 1.35, rng());
-      currentX += baseSpacing * spacingRandom;
+  const strokeD = (uc: number, width: number, vEnd: number, lean: number): string => {
+    const SAMPLES = 14;
+    const phase = rng() * Math.PI * 2;
+    const left: XY[] = [];
+    const right: XY[] = [];
+    for (let i = 0; i <= SAMPLES; i++) {
+      const t = i / SAMPLES;
+      const v = lerp(-0.03, vEnd, t);
+      const u = Math.max(0, Math.min(1, uc));
+      const y = lerp(-geom.topAt(u), geom.bottomAt(u), v);
+      const x = geom.x0 + uc * geom.length + lean * t + Math.sin(Math.max(0, v) * Math.PI) * 2.6;
+      const edge = Math.sqrt(Math.max(0, 1 - Math.pow(t, 3.2)));
+      const wob = 1 + 0.16 * randomness * Math.sin(t * 7 + phase);
+      const half = width * lerp(1, 0.55, t) * edge * wob;
+      left.push({ x: x - half, y });
+      right.push({ x: x + half * 0.9, y });
     }
-  }
-
-  // Keep the last stripe inside the stripe area.
-  if (skeleton.length > 1) {
-    const last = skeleton[skeleton.length - 1];
-
-    if (last > skelEnd) {
-      const overflow = last - skelEnd;
-
-      for (let i = 0; i < skeleton.length; i++) {
-        skeleton[i] -= overflow * (i / (skeleton.length - 1));
-      }
-    }
-  }
-
-  const hi = top - 5;
-  const lo = bot + 5;
-
-  const bar = (d: string) => {
-    out.push({
-      kind: "path",
-      d,
-      paint: solid(stripeColor, 0.5),
-      blur: 1.6,
-      clip: bodyD,
-    });
-
-    out.push({
-      kind: "path",
-      d,
-      paint: solid(stripeColor, 0.92),
-      blur: 0.35,
-      clip: bodyD,
-    });
-  };
-
-  // Stripe always starts from the top of the back.
-  // The end point is randomized: either around the middle of the body
-  // or extends all the way to the bottom.
-  const stripeBar = (
-    x: number,
-    topWidth: number,
-    bottomWidth: number,
-    lean: number,
-    endY: number,
-  ) => {
-    const length = Math.abs(endY - hi);
-
-    // Sharp tip at the bottom.
-    const tipInset = Math.min(topWidth * 0.9, length * 0.18);
-
-    const topBodyY = hi + tipInset;
-    const bottomBodyY = endY - tipInset;
-
     return (
-      `M ${f(x)} ${f(hi)} ` +
-      // Top: wide
-      `L ${f(x + topWidth)} ${f(topBodyY)} ` +
-      // Taper down to a smaller width
-      `L ${f(x + bottomWidth + lean)} ${f(bottomBodyY)} ` +
-      // Bottom: sharp tip
-      `L ${f(x)} ${f(endY)} ` +
-      // Other side
-      `L ${f(x - bottomWidth + lean)} ${f(bottomBodyY)} ` +
-      `L ${f(x - topWidth)} ${f(topBodyY)} ` +
-      `Z`
+      [...left, ...right.reverse()]
+        .map((p, i) => `${i ? "L" : "M"} ${p.x.toFixed(2)} ${p.y.toFixed(2)}`)
+        .join(" ") + " Z"
     );
   };
 
-  for (const baseX of skeleton) {
-    const jitterSpan = (clean ? 2 : 3) * randomness;
+  const out: Node[] = [];
+  const bar = (d: string, strength: number) => {
+    const opacity = (o: number) => Math.min(1, o * strength * material.patternContrast);
+    out.push(
+      {
+        kind: "path",
+        d,
+        paint: { type: "solid", color: stripeColor, opacity: opacity(0.4) },
+        blur: 1.5,
+        clip: geom.d,
+      },
+      {
+        kind: "path",
+        d,
+        paint: { type: "solid", color: stripeColor, opacity: opacity(0.86) },
+        blur: 0.3,
+        clip: geom.d,
+      },
+    );
+  };
 
-    const x = baseX + lerp(-jitterSpan, jitterSpan, rng());
-
-    const w = (clean ? lerp(minWidth, maxWidth, rng()) : lerp(3.0, 6.5, rng())) * scale;
-    const lean = lerp(-3.6, -0.6, rng()) * randomness;
-    const bottomWidth = w * lerp(0.45, 0.18, rng());
-    // Always start from the top of the back.
-    // Randomly end anywhere from the middle of the body
-    // to the bottom of the belly.
-    const endY = lerp(top * 0.15, lo, Math.pow(rng(), 0.7));
-    if (clean) {
-      if (rng() < Math.min(0.9, 0.28 * randomness)) {
-        bar(stripeBar(x, w, bottomWidth, lean, endY));
-      } else {
-        // Normal pointed stripe.
-        bar(stripeBar(x, w, bottomWidth, lean, endY));
-      }
-    } else {
-      bar(stripeBar(x, w, bottomWidth, lean, endY));
-      bar(stripeBar(x, w, bottomWidth, lean, endY));
+  for (let i = 0; i < count; i++) {
+    const uc = uStart + step * (i + (rng() - 0.5) * 0.4 * randomness);
+    const local = (geom.topAt(uc) + geom.bottomAt(uc)) / (geom.halfHeight * 2);
+    const width = lerp(minWidth, maxWidth, rng()) * scale * lerp(0.6, 1, local);
+    const long = i % 2 === 0;
+    const vEnd = long ? lerp(0.78, 0.95, rng()) : lerp(0.5, 0.74, rng());
+    bar(strokeD(uc, width, vEnd, lerp(-1.5, 1.5, rng()) * randomness), 1);
+    // Thin half-length strokes between the main bars.
+    if (rng() < (style === "broken" ? 0.75 : 0.3) * randomness) {
+      bar(strokeD(uc + step * 0.5, width * 0.42, lerp(0.25, 0.45, rng()), 0), 0.8);
     }
   }
-
   return out;
-};
+}
