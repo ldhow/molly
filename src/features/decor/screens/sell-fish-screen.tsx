@@ -1,4 +1,3 @@
-import { useRouter } from "expo-router";
 import { useCallback, useMemo, useState } from "react";
 import {
   Alert,
@@ -11,11 +10,11 @@ import {
 } from "react-native";
 
 import type { SessionRow } from "@/db/schema";
-import { Button } from "@/shared/components/button";
 import { CoinChip } from "@/shared/components/coin-chip";
 import { EmptyState } from "@/shared/components/empty-state";
 import { FishTile } from "@/shared/components/fish-tile";
 import { ScreenContainer } from "@/shared/components/screen-container";
+import { ScreenHeader } from "@/shared/components/screen-header";
 import { palette, spacing } from "@/shared/constants/theme";
 import { getSpeciesDef } from "@/shared/creature/catalog";
 import { resolveCreature } from "@/shared/creature/resolve";
@@ -33,7 +32,6 @@ function nameOf(row: SessionRow): string {
 }
 
 export function SellFishScreen() {
-  const router = useRouter();
   const { width } = useWindowDimensions();
   const numColumns = width >= 700 ? 4 : 2;
 
@@ -63,7 +61,7 @@ export function SellFishScreen() {
     ({ row, price }: SellableEntry) => {
       Alert.alert(
         "Sell this fish?",
-        `Sell your ${nameOf(row)} for ${price} coins? This is permanent — it stays in your Fishdex, but leaves your tank for good.`,
+        `Your ${nameOf(row)} will leave your tank for good. You get ${price} ${price === 1 ? "coin" : "coins"}.`,
         [
           { text: "Cancel", style: "cancel" },
           { text: "Sell", style: "destructive", onPress: () => sell(row.id) },
@@ -78,21 +76,12 @@ export function SellFishScreen() {
   return (
     <ScreenContainer>
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.listContent}>
-        <View style={styles.header}>
-          <View style={styles.headerRow}>
-            <Button
-              label="‹ Back"
-              variant="ghost"
-              onPress={() => router.back()}
-              style={styles.backButton}
-            />
-            <CoinChip />
-          </View>
-          <Text style={styles.title}>Sell Fish</Text>
-          <Text style={styles.subtitle}>
-            Sell a completed fish for coins. Dead fish can&apos;t be sold.
-          </Text>
-        </View>
+        <ScreenHeader
+          title="Sell fish"
+          subtitle="A sold fish leaves for good, but stays in your collection."
+          canGoBack
+          right={<CoinChip />}
+        />
 
         {/*
           A hand-laid flex-wrap grid, NOT a `FlatList numColumns={2}`, and the
@@ -116,9 +105,9 @@ export function SellFishScreen() {
         */}
         {visible.length === 0 ? (
           <EmptyState
-            emoji="🐟"
+            icon="tank"
             title="Nothing to sell yet"
-            caption="Complete a focus session first."
+            caption="Finish a focus session to raise a fish first."
           />
         ) : (
           <View style={styles.grid}>
@@ -132,9 +121,14 @@ export function SellFishScreen() {
 
         {unsellable.length > 0 ? (
           <View style={styles.unsellableSection}>
-            <Pressable onPress={() => setShowUnsellable((v) => !v)} style={styles.unsellableToggle}>
+            <Pressable
+              onPress={() => setShowUnsellable((v) => !v)}
+              accessibilityRole="button"
+              style={styles.unsellableToggle}
+            >
               <Text style={styles.sectionTitle}>
-                {showUnsellable ? "▾" : "▸"} Can&apos;t be sold ({unsellable.length})
+                {showUnsellable ? "Hide" : "Show"} fish that can&apos;t be sold ({unsellable.length}
+                )
               </Text>
             </Pressable>
             {/* Collapsed by default: these tiles aren't actionable here, and
@@ -156,25 +150,15 @@ export function SellFishScreen() {
 }
 
 const styles = StyleSheet.create({
-  header: { gap: spacing.xs, paddingBottom: spacing.md },
-  headerRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    marginTop: spacing.sm,
-  },
-  backButton: { paddingHorizontal: spacing.sm },
-  title: { color: palette.text, fontSize: 28, fontWeight: "700", marginTop: spacing.sm },
-  subtitle: { color: palette.textDim, fontSize: 14 },
-  grid: { flexDirection: "row", flexWrap: "wrap" },
+  grid: { flexDirection: "row", flexWrap: "wrap", marginHorizontal: -spacing.xs },
   // The gutter lives as padding INSIDE each cell rather than as `gap` on the
   // grid, so a cell's percentage width stays exact arithmetic (`100/n`%) and
   // doesn't have to account for the gap eating into the row.
   cell: { padding: spacing.xs },
   listContent: { paddingBottom: spacing.xl },
-  unsellableSection: { marginTop: spacing.md, gap: spacing.sm, opacity: 0.5 },
-  unsellableToggle: { paddingVertical: spacing.xs },
-  sectionTitle: { color: palette.textDim, fontSize: 13, fontWeight: "600" },
+  unsellableSection: { marginTop: spacing.md, gap: spacing.sm },
+  unsellableToggle: { minHeight: 48, justifyContent: "center" },
+  sectionTitle: { color: palette.textDim, fontSize: 15, fontWeight: "600" },
   unsellableGrid: { flexDirection: "row", flexWrap: "wrap", gap: spacing.md },
   unsellableTile: { width: 140 },
 });

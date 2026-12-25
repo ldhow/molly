@@ -35,3 +35,15 @@ export function formatMinutes(totalMinutes: number): string {
   if (m === 0) return `${h}h`;
   return `${h}h ${m}m`;
 }
+
+const MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
+
+/** "Today", "Yesterday", "Dec 3" or "Dec 3, 2025" for a YYYY-MM-DD string. */
+export function formatDay(localDate: string, now: number): string {
+  const today = toLocalDate(now);
+  if (localDate === today) return "Today";
+  if (localDate === addDays(today, -1)) return "Yesterday";
+  const [y, m, d] = localDate.split("-").map(Number);
+  const day = `${MONTHS[m - 1]} ${d}`;
+  return localDate.slice(0, 4) === today.slice(0, 4) ? day : `${day}, ${y}`;
+}

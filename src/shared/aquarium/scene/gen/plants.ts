@@ -1,47 +1,31 @@
-// Two stem plants, both growing straight from the substrate (no attachment
-// support — unlike anubias, these aren't epiphytes):
+// Stem plants growing straight from the substrate (no attachment support —
+// unlike anubias, these aren't epiphytes):
 //
-// - vallisneria: a handful of long, thin, flowing blades — a classic
-//   background "grass" that reads as gentle current motion.
-// - stemBush: a denser, shorter cluster of small oval leaves on branching
-//   stems — a mid-ground filler with a bushier silhouette than a single
-//   blade or a single anubias plant.
+// - vallisneria: a handful of long, flowing strap blades — the classic
+//   background "grass", its tips folding over where they run out of water.
+// - stemBush / rotala: upright stems carrying opposite PAIRS of small leaves
+//   all the way up, largest in the middle and closing to a bud at the tip.
+//   One body, two palettes.
 //
-// Local space: origin at the base, +y down, blades authored growing to -y.
+// Local space: origin at the base, +y down, everything authored growing to -y.
 
 import type { Node, XY } from "@/shared/aquarium/core/ir";
 import { unionBox } from "@/shared/aquarium/core/ir";
 import { DEFAULT_SCENE_DESIGN } from "@/shared/aquarium/scene/scene-design";
-import type { Generator } from "@/shared/aquarium/scene/types";
-import { darken, lighten } from "@/shared/lib/color";
+import type { GeneratedPiece, Generator, GeneratorArgs } from "@/shared/aquarium/scene/types";
 import { makeRng } from "@/shared/lib/rng";
 
-import { contactShadow, depthShade, specularStreak } from "./depth";
-import { lightInLocalSpace, ribbonCrossAxis, ribbonPath } from "./ribbon";
+import { contactShadow } from "./ground";
+import { leafNodes } from "./leaf";
+import { catmullRomSample, flatBand, lightInLocalSpace, ribbonPath, spinePath } from "./ribbon";
+import { glow, ink, keyline, LINE, solid } from "./style";
 
 const VALLISNERIA_DESIGN = DEFAULT_SCENE_DESIGN.species.vallisneria;
 const STEM_BUSH_DESIGN = DEFAULT_SCENE_DESIGN.species.stemBush;
 const ROTALA_DESIGN = DEFAULT_SCENE_DESIGN.species.rotala;
 const LIGHT = DEFAULT_SCENE_DESIGN.lighting;
 const LIGHT_DIR: XY = { x: LIGHT.dirX, y: LIGHT.dirY };
-
-/**
- * Form shading across a blade's width — see `ribbonCrossAxis`. This used to
- * run base-to-tip along the spine, which is the axis a viewer already reads
- * from the taper; across the width is the axis that says "curved surface".
- * The base colour sits past centre (0.62) because light falls off faster than
- * it builds, so the shaded side should own more of the blade.
- */
-const bladeGradient = (color: string, cross: { from: XY; to: XY }) => ({
-  type: "linear" as const,
-  from: cross.from,
-  to: cross.to,
-  stops: [
-    { offset: 0, color: darken(color, LIGHT.formDarken) },
-    { offset: 0.62, color },
-    { offset: 1, color: lighten(color, LIGHT.formLighten) },
-  ],
-});
+const CONTACT = DEFAULT_SCENE_DESIGN.contact;
 
 export const generateVallisneria: Generator = ({ seed, scale }) => {
   // Read at call time — see anubias.ts's identical note on why.
@@ -54,227 +38,165 @@ export const generateVallisneria: Generator = ({ seed, scale }) => {
   const D = VALLISNERIA_DESIGN;
   const bladeCount = D.bladeCountMin + Math.floor(rng() * D.bladeCountRange);
   const nodes: Node[] = [];
-  let bbox = { x: 0, y: 0, width: 1, height: 1 };
+  // Grounding pool under the whole clump — pushed first, so blades draw over
+  // it. Sized from the clump's spread, not one blade's width.
+  const ground = contactShadow(
+    (((bladeCount - 1) * D.bladeSpacing) / 2 + D.widthMin * 1.6) * scale * CONTACT.radiusFactor,
+    CONTACT.strength,
+    CONTACT.squash,
+  );
+  nodes.push(ground.node);
+  let bbox = ground.box;
 
   for (let i = 0; i < bladeCount; i++) {
     const height = (D.heightMin + rng() * D.heightRange) * scale;
-    // `lean`/`curve` scale WITH the plant. They used not to, which made
-    // `scale` change the silhouette rather than the size: a small clump
-    // splayed while a large one went rigid, because its sideways excursion
-    // stayed at a few px while its height doubled. That's what turned a tall
-    // `scene/backdrop.ts` canopy clump into a picket fence of parallel
-    // needles instead of a spray of ribbons.
     const lean = ((i - (bladeCount - 1) / 2) * D.leanBase + (rng() - 0.5) * D.leanJitter) * scale;
     const curve = (rng() - 0.5) * D.curveRange * scale;
     const baseX = (i - (bladeCount - 1) / 2) * D.bladeSpacing * scale;
+    // The last point folds the tip over in the direction the blade was
+    // already curving — a strap leaf that has outgrown the water column
+    // trails along the surface rather than stopping dead.
+    const fold = Math.sign(curve || 1) * height * (0.03 + rng() * 0.05);
     const spine: XY[] = [
       { x: baseX, y: 0 },
       { x: baseX + lean, y: -height * 0.4 },
-      { x: baseX + lean + curve, y: -height * 0.8 },
-      { x: baseX + lean + curve * 1.4, y: -height },
+      { x: baseX + lean + curve, y: -height * 0.78 },
+      { x: baseX + lean + curve * 1.45 + fold * 0.3, y: -height * 0.93 },
+      { x: baseX + lean + curve * 1.5 + fold, y: -height },
     ];
     const width = (D.widthMin + rng() * D.widthRange) * scale;
-    // Tapers to 30% of base width, not to a vanishing point. A vallisneria
-    // blade is a RIBBON with a rounded tip — at 0.85 the top third of a tall
-    // blade thinned below a pixel and dropped out of the silhouette, which
-    // is the other half of why a scaled-up clump read as bare stalks.
-    const widthAt = (t: number) => width * (1 - t * 0.7);
+    const widthAt = (t: number) => width * (0.7 + 0.3 * Math.sin(Math.PI * t)) * (1 - t ** 3 * 0.8);
     const d = ribbonPath(spine, widthAt);
-    // Blades are emitted back-to-front, so the FIRST one drawn is the
-    // deepest. Without this every blade carried identical brightness and the
-    // clump read as one flat green fan — the across-the-width gradient below
-    // says "this blade is curved" but nothing was saying "this blade is
-    // behind that one". See `depth.ts`'s header.
-    const depth = bladeCount > 1 ? 1 - i / (bladeCount - 1) : 0;
-    const color = depthShade(BLADE_COLORS[i % BLADE_COLORS.length], depth);
-    // Vallisneria is authored upright in world space — light applies directly.
-    nodes.push({
-      kind: "path",
-      d,
-      paint: {
-        ...bladeGradient(color, ribbonCrossAxis(spine, widthAt, LIGHT_DIR)),
-        opacity: 0.92,
+    const color = BLADE_COLORS[i % BLADE_COLORS.length];
+    nodes.push(
+      { kind: "path", d, paint: solid(color) },
+      {
+        kind: "path",
+        d: flatBand(spine, widthAt, 0.25, 0.5, LIGHT_DIR),
+        clip: d,
+        paint: solid(glow(color, 0.2)),
       },
-    });
-    // Only the front half of the clump glints. A specular on a blade that is
-    // meant to be sitting in shade is precisely what would flatten the depth
-    // ordering above back out.
-    if (depth < 0.5) {
-      nodes.push(
-        specularStreak(spine, widthAt, LIGHT_DIR, lighten(color, 0.6), 0.34 * (1 - depth * 2)),
-      );
-    }
+      keyline(d, ink(color), LINE * 0.7, 0.8),
+    );
+    const reach = lean + curve * 1.5 + fold;
     bbox = unionBox(bbox, {
-      x: baseX + Math.min(0, lean + curve * 1.4) - width,
-      y: -height,
-      width: Math.abs(lean + curve * 1.4) + width * 2,
-      height,
+      x: baseX + Math.min(0, reach) - width,
+      y: -height - 2,
+      width: Math.abs(reach) + width * 2,
+      height: height + 2,
     });
   }
-  // Grounds the clump. A plant whose blades simply begin at y=0 with nothing
-  // under them reads as standing on the sand rather than growing out of it —
-  // `driftwood.ts` was the only species that had this, and it was the only
-  // one that looked seated.
-  const clumpHalf = ((bladeCount - 1) / 2) * D.bladeSpacing * scale + D.widthMin * scale;
-  return {
-    nodes: [contactShadow(0, clumpHalf * 1.5, 0.26), ...nodes],
-    bbox,
-    anchors: [],
-    swayHeight: D.swayHeightFactor * scale,
-  };
+  return { nodes, bbox, anchors: [], swayHeight: D.swayHeightFactor * scale };
 };
 
-/** Shared body for stemBush and rotala — a bushier silhouette of N stems each carrying one oval leaf, differing only in palette/proportions via `design`. */
+type StemPlantDesign = (typeof DEFAULT_SCENE_DESIGN.species)["stemBush"];
+
+/** Shared body for stemBush and rotala — see this file's header. */
 function generateStemPlant(
-  design: {
-    leafColor1: string;
-    leafColor2: string;
-    leafColor3: string;
-    stemColor: string;
-    stemCountMin: number;
-    stemCountRange: number;
-    angleSpreadBase: number;
-    angleSpreadRange: number;
-    stemLenMin: number;
-    stemLenRange: number;
-    leafLenMin: number;
-    leafLenRange: number;
-    leafWidthFactor: number;
-    swayHeightFactor: number;
-  },
+  design: StemPlantDesign,
   rngSeedPrefix: string,
-  seed: number,
-  scale: number,
-): {
-  nodes: Node[];
-  bbox: { x: number; y: number; width: number; height: number };
-  anchors: never[];
-  swayHeight: number;
-} {
+  { seed, scale }: GeneratorArgs,
+): GeneratedPiece {
   const LEAF_COLORS = [design.leafColor1, design.leafColor2, design.leafColor3];
   const rng = makeRng(`${rngSeedPrefix}-${seed}`);
   const D = design;
   const stemCount = D.stemCountMin + Math.floor(rng() * D.stemCountRange);
+  const spacing = D.leafLenMin * 0.45 * scale;
   const nodes: Node[] = [];
-  let bbox = { x: 0, y: 0, width: 1, height: 1 };
+  const ground = contactShadow(
+    Math.max(6 * scale, ((stemCount * spacing) / 2 + D.leafLenMin * scale) * CONTACT.radiusFactor),
+    CONTACT.strength,
+    CONTACT.squash,
+  );
+  nodes.push(ground.node);
+  let bbox = ground.box;
 
-  for (let i = 0; i < stemCount; i++) {
-    const angleDeg =
-      -90 + (i - (stemCount - 1) / 2) * (D.angleSpreadBase + rng() * D.angleSpreadRange);
-    const rad = (angleDeg * Math.PI) / 180;
-    const stemLen = (D.stemLenMin + rng() * D.stemLenRange) * scale;
-    const tipX = Math.cos(rad) * stemLen;
-    const tipY = Math.sin(rad) * stemLen;
-    const stemD = ribbonPath(
-      [
-        { x: 0, y: 0 },
-        { x: tipX, y: tipY },
-      ],
-      () => 1 * scale,
-    );
+  // Outer stems first, centre last: the middle of the clump is nearest the
+  // viewer, so it must overlap its neighbours rather than sit behind them.
+  const order = Array.from({ length: stemCount }, (_, i) => i).sort(
+    (a, b) => Math.abs(b - (stemCount - 1) / 2) - Math.abs(a - (stemCount - 1) / 2),
+  );
+  const stems = Array.from({ length: stemCount }, (_, i) => {
+    const off = i - (stemCount - 1) / 2;
+    return {
+      baseX: off * spacing,
+      // Degrees off vertical at the tip.
+      fan: off * (D.angleSpreadBase + rng() * D.angleSpreadRange) * 0.42,
+      // Middle stems stand tallest, so the clump crowns instead of flat-topping.
+      height:
+        (D.stemLenMin + rng() * D.stemLenRange) *
+        D.heightFactor *
+        scale *
+        (1 - 0.22 * Math.abs(off / Math.max(1, (stemCount - 1) / 2))),
+      wobble: (rng() - 0.5) * 10 * scale,
+      colorShift: Math.floor(rng() * 3),
+    };
+  });
+
+  for (const idx of order) {
+    const s = stems[idx];
+    const tipDx = Math.sin((s.fan * Math.PI) / 180) * s.height;
+    const spine: XY[] = [
+      { x: s.baseX, y: 0 },
+      { x: s.baseX + tipDx * 0.25 + s.wobble, y: -s.height * 0.4 },
+      { x: s.baseX + tipDx * 0.65 - s.wobble * 0.5, y: -s.height * 0.75 },
+      { x: s.baseX + tipDx, y: -s.height },
+    ];
     nodes.push({
       kind: "path",
-      d: stemD,
-      paint: { type: "solid", color: D.stemColor, opacity: 0.6 },
+      d: spinePath(spine),
+      paint: solid(D.stemColor),
+      stroke: { width: 1.7 * scale },
     });
 
+    const samples = catmullRomSample(spine, 12);
     const leafLen = (D.leafLenMin + rng() * D.leafLenRange) * scale;
-    const leafWidth = leafLen * D.leafWidthFactor;
-    const leafSpine: XY[] = [
-      { x: 0, y: 0 },
-      { x: leafWidth * 0.2, y: -leafLen * 0.6 },
-      { x: 0, y: -leafLen },
-    ];
-    const leafWidthAt = (t: number) => leafWidth * Math.sin(Math.min(1, t * 1.1) * Math.PI);
-    const leafD = ribbonPath(leafSpine, leafWidthAt);
-    // The leaf is authored pointing up and rotated into place below, so the
-    // light has to come back the other way — see `lightInLocalSpace`.
-    const leafCross = ribbonCrossAxis(
-      leafSpine,
-      leafWidthAt,
-      lightInLocalSpace(LIGHT_DIR, angleDeg + 90),
-    );
-    // A stem carries leaves ALONG its length, not one lollipop at the tip.
-    // `leafy-bush.png` and `rotala-tall.png` are both dense overlapping
-    // masses; a single terminal leaf per stem is what made this read as
-    // balls on wires. Pairs step down the stem, shrinking toward the base,
-    // and the terminal leaf stays the largest.
-    const leafStations: { t: number; sizeFactor: number }[] = [
-      { t: 1, sizeFactor: 1 },
-      { t: 0.72, sizeFactor: 0.78 },
-      { t: 0.46, sizeFactor: 0.6 },
-    ];
-    // Stems are emitted left-to-right; the middle ones read as the front of
-    // the bush and the outer ones as its flanks turning away, so depth is
-    // distance from centre rather than plain index order. That is what gives
-    // a bush a ROUND silhouette instead of a flat fan.
-    const fromCentre =
-      stemCount > 1 ? Math.abs(i - (stemCount - 1) / 2) / ((stemCount - 1) / 2) : 0;
-    const litLocal = lightInLocalSpace(LIGHT_DIR, angleDeg + 90);
-    for (const station of leafStations) {
-      const sf = station.sizeFactor;
-      // Leaves lower down the stem sit further back inside the bush, on top
-      // of the stem's own distance from centre.
-      const depth = Math.min(1, fromCentre * 0.7 + (1 - station.t) * 0.55);
-      // Lower pairs splay further off the stem axis; the terminal one
-      // continues the stem's own direction.
-      const splay = station.t === 1 ? 0 : (rng() < 0.5 ? -1 : 1) * (26 + rng() * 22);
-      const leafColor = depthShade(
-        LEAF_COLORS[(i + leafStations.indexOf(station)) % LEAF_COLORS.length],
-        depth,
-      );
-      const leafChildren: Node[] = [
-        {
-          kind: "path",
-          d: leafD,
-          paint: { ...bladeGradient(leafColor, leafCross), opacity: 0.95 },
-        },
-      ];
-      // Wet-leaf glint, front leaves only — see the same guard in
-      // `generateVallisneria` for why a specular on a shaded leaf undoes the
-      // depth ordering it sits inside.
-      if (depth < 0.45) {
-        leafChildren.push(
-          specularStreak(
-            leafSpine,
-            leafWidthAt,
-            litLocal,
-            lighten(leafColor, 0.6),
-            0.36 * (1 - depth * 2.2),
-          ),
-        );
+    const pairs = Math.max(3, Math.round(s.height / (leafLen * D.nodeSpacing)));
+    for (let k = 1; k <= pairs; k++) {
+      const t = k / pairs;
+      const at = Math.min(samples.length - 1, Math.round(t * (samples.length - 1)));
+      const p = samples[at];
+      const prev = samples[Math.max(0, at - 1)];
+      const next = samples[Math.min(samples.length - 1, at + 1)];
+      const stemDeg = (Math.atan2(next.y - prev.y, next.x - prev.x) * 180) / Math.PI + 90;
+      // Leaves are small where the stem leaves the sand, full mid-stem, and
+      // close up again into the growing tip.
+      const size = leafLen * (0.55 + 0.45 * Math.sin(Math.PI * Math.min(1, t * 0.92) ** 0.75));
+      const color = LEAF_COLORS[(k + s.colorShift) % LEAF_COLORS.length];
+      // The topmost pair closes to a bud; lower pairs open wide.
+      const open = k === pairs ? 18 : 48 + rng() * 16 - t * 14;
+      for (const side of [-1, 1]) {
+        const rot = stemDeg + side * open;
+        nodes.push({
+          kind: "group",
+          children: leafNodes({
+            len: size,
+            width: size * D.leafWidthFactor,
+            bend: side * 0.08,
+            color,
+            litLeft: lightInLocalSpace(LIGHT_DIR, rot).x < 0,
+            line: LINE * 0.62,
+          }),
+          transform: { translateX: p.x, translateY: p.y, rotateDeg: rot },
+        });
       }
-      nodes.push({
-        kind: "group",
-        children: leafChildren,
-        transform: {
-          translateX: tipX * station.t,
-          translateY: tipY * station.t,
-          rotateDeg: angleDeg + 90 + splay,
-          scale: sf,
-        },
-      });
     }
 
-    const reach = stemLen + leafLen;
+    const reach = leafLen * 1.1;
+    const left = Math.min(...spine.map((q) => q.x)) - reach;
+    const right = Math.max(...spine.map((q) => q.x)) + reach;
     bbox = unionBox(bbox, {
-      x: tipX - reach * 0.4,
-      y: tipY - reach,
-      width: reach * 0.8,
-      height: reach,
+      x: left,
+      y: -s.height - reach,
+      width: right - left,
+      height: s.height + reach,
     });
   }
-  return {
-    nodes: [contactShadow(0, (D.stemLenMin + D.stemLenRange * 0.5) * scale * 0.8, 0.24), ...nodes],
-    bbox,
-    anchors: [],
-    swayHeight: D.swayHeightFactor * scale,
-  };
+  return { nodes, bbox, anchors: [], swayHeight: D.swayHeightFactor * scale };
 }
 
-export const generateStemBush: Generator = ({ seed, scale }) =>
-  generateStemPlant(STEM_BUSH_DESIGN, "stembush", seed, scale);
+export const generateStemBush: Generator = (args) =>
+  generateStemPlant(STEM_BUSH_DESIGN, "stembush", args);
 
-/** Red-stem accent (rotala/ludwigia style) — the same bushy stem-plant body as stemBush, just a warmer palette and a distinct rng stream so it never coincides with a stemBush placement using the same seed. */
-export const generateRotala: Generator = ({ seed, scale }) =>
-  generateStemPlant(ROTALA_DESIGN, "rotala", seed, scale);
+/** Red-stem accent (rotala/ludwigia style) — the same stem-plant body as stemBush, just a warmer palette and a distinct rng stream so it never coincides with a stemBush placement using the same seed. */
+export const generateRotala: Generator = (args) => generateStemPlant(ROTALA_DESIGN, "rotala", args);

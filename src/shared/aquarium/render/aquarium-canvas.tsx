@@ -23,34 +23,19 @@ import { useDerivedValue, useSharedValue } from "react-native-reanimated";
 import { palette } from "@/shared/constants/theme";
 import { sandHeightFor } from "@/shared/constants/tank";
 import { isMollyTankFish, type AnyTankFish, type MollyTankFish } from "@/shared/lib/tank-fish";
-import { useSceneArtStore } from "@/shared/store/scene-art-store";
 
-import {
-  composeSpriteScene,
-  type PlacedSprite,
-  type SpriteSceneTheme,
-} from "../scene/compose-sprites";
 import { composeScene, type PlacedPiece } from "../scene/compose";
 import { DEFAULT_SCENE_DESIGN } from "../scene/scene-design";
-import { NATURE_SCAPE } from "../scene/themes/nature-scape";
-import type { SceneLayer } from "../scene/types";
+import { BASE_SCAPE } from "../scene/themes/nature-scape";
+import type { SceneLayer, SceneTheme } from "../scene/types";
 import type { ClimbProp } from "../sim/crawl";
+import type { RoamArea } from "../sim/swim";
 import { AquariumBubbles } from "./bubbles";
 import { CreatureLayer } from "./creature-layer";
 import { FishLayer } from "./fish-layer";
 import { ParallaxGroup, useCameraX } from "./parallax";
 import { SceneLayerGroup } from "./scene-layers";
-import { SpriteLayerGroup, SpriteSubstrate, SpriteWater } from "./sprite-layers";
 import { AquariumSubstrate, AquariumWater } from "./water";
-
-/** No authored theme, no procedural fill — just what `swimLanes` any sprite
- *  scene needs. Used whenever there's nothing to draw: sprite mode with an
- *  empty (or absent) `userScape`. */
-const EMPTY_SPRITE_SCAPE: SpriteSceneTheme = {
-  name: "empty",
-  placements: [],
-  swimLanes: [{ xFraction: [0.32, 0.72] }],
-};
 
 const PARALLAX_FACTOR: Record<SceneLayer, number> = {
   far: DEFAULT_SCENE_DESIGN.layers.parallaxFar,
@@ -114,6 +99,28 @@ function sceneBoundsFor(viewportWidth: number, viewportHeight: number, pannable:
   return { width: viewportHeight, height: viewportWidth };
 }
 
+/** Fish needed before they spread over the whole pannable scene. */
+const FULL_ROAM_COUNT = 10;
+/** How much of the open water above the scene swimmers use. */
+const OPEN_WATER_SHARE = 0.7;
+
+/**
+ * Where swimmers go in a scene wider and shorter than the screen. The first
+ * fish stays inside the opening view, so a new tank never looks empty, and the
+ * range widens to the whole scene as the tank fills.
+ */
+function roamFor(
+  sceneWidth: number,
+  viewWidth: number,
+  openWater: number,
+  count: number,
+): RoamArea {
+  const share = Math.min(1, Math.max(0, count - 1) / (FULL_ROAM_COUNT - 1));
+  const width = viewWidth + (sceneWidth - viewWidth) * share;
+  const left = (sceneWidth - width) / 2;
+  return { left, right: left + width, top: -openWater * OPEN_WATER_SHARE };
+}
+
 interface Props {
   fish: AnyTankFish[];
   mode?: "tank" | "center";
@@ -123,14 +130,10 @@ interface Props {
   /** Forwarded to `FishLayer`/`CreatureLayer` — see `FishLayerProps.shrinkToTankScale`. */
   shrinkToTankScale?: boolean;
   /**
-   * User-placed decor (the Decor Store) as a ready-made sprite theme — only
-   * meaningful in sprite mode. The tank shows EXACTLY this and nothing
-   * else — no authored theme, no procedural backdrop fill — so an empty
-   * scape (nothing bought/placed yet) is a bare tank on purpose.
-   * `null`/`undefined` (no Decor Store integration on this screen) renders
-   * the same bare tank via `EMPTY_SPRITE_SCAPE`.
+   * User-placed decor (the Decor Store), drawn on top of `BASE_SCAPE`.
+   * `null`/`undefined` renders the base scene alone.
    */
-  userScape?: SpriteSceneTheme | null;
+  userScape?: SceneTheme | null;
   /**
    * Composes and renders this device's own landscape-shaped scene instead of
    * squeezing to fit the viewport, with a drag-to-pan camera when that scene
@@ -143,10 +146,8 @@ interface Props {
    */
   pannable?: boolean;
   /**
-   * Draws a highlight outline around the placed sprite whose `key` (see
-   * `compose-sprites.ts`'s `SpritePlacement.id`) matches — the Decorate
-   * screen's "which item is selected" frame. Sprite-mode only; a no-op in
-   * procedural mode or when nothing matches.
+   * Draws a highlight outline around the placed piece whose `Placement.id` matches — the Decorate
+   * screen's "which item is selected" frame. A no-op when nothing matches.
    */
   highlightId?: string | null;
 }
@@ -163,7 +164,7 @@ function bandOf(depth: number): SceneLayer {
 }
 
 /** Dispatches one individual to `FishLayer` (molly) or `CreatureLayer` (everything else) — the one place that needs to know both layers exist. */
-function renderDead(f: AnyTankFish, bounds: Bounds) {
+function renderDead(f: AnyTankFish, bounds: Bounds, roam?: RoamArea) {
   return isMollyTankFish(f) ? (
     <FishLayer
       key={f.key}
@@ -171,6 +172,7 @@ function renderDead(f: AnyTankFish, bounds: Bounds) {
       stage={f.stage}
       status="dead"
       bounds={bounds}
+      roam={roam}
       scale={f.scale}
       seed={f.seed}
     />
@@ -181,6 +183,7 @@ function renderDead(f: AnyTankFish, bounds: Bounds) {
       variant={f.variant}
       status="dead"
       bounds={bounds}
+      roam={roam}
       scale={f.scale}
       seed={f.seed}
     />
@@ -190,6 +193,7 @@ function renderDead(f: AnyTankFish, bounds: Bounds) {
 function renderAlive(
   f: AnyTankFish & { depth: number; band: SceneLayer },
   bounds: Bounds,
+  roam: RoamArea | undefined,
   mode: "tank" | "center",
   shrinkToTankScale: boolean,
   climbProps?: ClimbProp[],
@@ -201,6 +205,7 @@ function renderAlive(
       stage={f.stage}
       status="alive"
       bounds={bounds}
+      roam={roam}
       scale={f.scale}
       seed={f.seed}
       mode={mode}
@@ -215,6 +220,7 @@ function renderAlive(
       variant={f.variant}
       status="alive"
       bounds={bounds}
+      roam={roam}
       scale={f.scale}
       seed={f.seed}
       mode={mode}
@@ -255,10 +261,9 @@ export function AquariumCanvas({
     .map((f) => ({ ...f, depth: depthOf(f.seed), band: bandOf(depthOf(f.seed)) }))
     .sort((a, b) => a.depth - b.depth);
 
-  const sceneArtMode = useSceneArtStore((s) => s.sceneArtMode);
   // Composed at this device's true landscape dimensions (see the doc), NEVER
   // rescaled afterward. Every size-sensitive composition call below
-  // (sizeFactorFor via composeScene/composeSpriteScene, sandHeightFor) reads
+  // (sizeFactorFor via composeScene, sandHeightFor) reads
   // this, so decor/sand come out pixel-identical to a real landscape screen
   // regardless of which way the phone is actually held.
   const sceneBounds = useMemo(
@@ -278,11 +283,12 @@ export function AquariumCanvas({
   // How far the scene can be dragged: 0 in landscape (sceneBounds === the
   // viewport, nothing to reveal), up to its full extra width in portrait.
   const maxPan = Math.max(0, sceneBounds.width - size.width);
+  // Measured from the middle of the scene, which is where the camera opens.
   const panX = useSharedValue(0);
   const pan = Gesture.Pan()
     .enabled(maxPan > 0)
     .onChange((e) => {
-      panX.value = Math.min(0, Math.max(-maxPan, panX.value + e.changeX));
+      panX.value = Math.min(maxPan / 2, Math.max(-maxPan / 2, panX.value + e.changeX));
     });
   // Clamped here (not in the gesture callback alone) so a shrinking `maxPan`
   // — the device rotating to landscape mid-use — can't leave the transform
@@ -293,21 +299,21 @@ export function AquariumCanvas({
   // React Compiler's `react-hooks/immutability` rule rejects for a shared
   // value, so the clamp lives only here instead.
   const panTransform = useDerivedValue(() => [
-    { translateX: Math.min(0, Math.max(-maxPan, panX.value)) },
+    { translateX: Math.min(0, Math.max(-maxPan, panX.value - maxPan / 2)) },
   ]);
-
-  // Each mode composes only its OWN scene. Both used to be composed on every
-  // layout regardless of `sceneArtMode`, which was cheap when the procedural
-  // theme was 32 placements and isn't now that `scene/backdrop.ts` puts ~140
-  // through it — and sprite mode is a `__DEV__`-gated A/B toggle that almost
-  // no run ever enters.
-  const scene = useMemo(
+  const roam = useMemo(
     () =>
-      !plain && sceneArtMode === "procedural" && sceneBounds.width > 0 && sceneBounds.height > 0
-        ? composeScene(NATURE_SCAPE, sceneBounds.width, sceneBounds.height, substrateY)
-        : null,
-    [plain, sceneArtMode, sceneBounds.width, sceneBounds.height, substrateY],
+      maxPan > 0 ? roamFor(sceneBounds.width, size.width, verticalOffset, fish.length) : undefined,
+    [maxPan, sceneBounds.width, size.width, verticalOffset, fish.length],
   );
+
+  const scene = useMemo(() => {
+    if (plain || sceneBounds.width <= 0 || sceneBounds.height <= 0) return null;
+    const theme = userScape
+      ? { ...BASE_SCAPE, placements: [...BASE_SCAPE.placements, ...userScape.placements] }
+      : BASE_SCAPE;
+    return composeScene(theme, sceneBounds.width, sceneBounds.height, substrateY);
+  }, [plain, sceneBounds.width, sceneBounds.height, substrateY, userScape]);
   const piecesByLayer = useMemo(() => {
     const grouped: Record<SceneLayer, PlacedPiece[]> = {
       far: [],
@@ -322,49 +328,20 @@ export function AquariumCanvas({
     return grouped;
   }, [scene]);
 
-  const spriteScene = useMemo(() => {
-    if (plain || sceneArtMode !== "sprites" || sceneBounds.width <= 0 || sceneBounds.height <= 0) {
-      return null;
-    }
-    // No always-on background dressing — the tank shows exactly the user's
-    // own placements (see `AquariumCanvas`'s `userScape` doc).
-    return composeSpriteScene(
-      userScape ?? EMPTY_SPRITE_SCAPE,
-      sceneBounds.width,
-      sceneBounds.height,
-      substrateY,
-    );
-  }, [plain, sceneArtMode, sceneBounds.width, sceneBounds.height, substrateY, userScape]);
-  const spritesByLayer = useMemo(() => {
-    const grouped: Record<SceneLayer, PlacedSprite[]> = {
-      far: [],
-      back: [],
-      backMid: [],
-      mid: [],
-      frontMid: [],
-      front: [],
-      frontMost: [],
-    };
-    for (const piece of spriteScene?.pieces ?? []) grouped[piece.layer].push(piece);
-    return grouped;
-  }, [spriteScene]);
-
-  // The selected item's on-screen rect, for the Decorate screen's highlight
-  // frame — found by `key` (== the decor row's own id, see
-  // `compose-sprites.ts`'s `SpritePlacement.id` doc), not by scanning DOM/RN
-  // refs, since the piece is drawn straight into the Skia scene graph with
-  // no addressable view of its own.
+  // The selected item's rect, for the Decorate screen's highlight frame. The
+  // piece is drawn straight into the Skia scene graph, so there is no view to
+  // measure — its composed geometry is the only source.
   const highlightRect = useMemo(() => {
     if (!highlightId) return null;
-    const piece = spriteScene?.pieces.find((p) => p.key === highlightId);
+    const piece = scene?.pieces.find((p) => p.placementId === highlightId);
     if (!piece) return null;
     return {
-      x: piece.worldX + piece.rect.x,
-      y: piece.worldY + piece.rect.y,
-      width: piece.rect.width,
-      height: piece.rect.height,
+      x: piece.worldX + piece.bbox.x,
+      y: piece.worldY + piece.bbox.y,
+      width: piece.bbox.width,
+      height: piece.bbox.height,
     };
-  }, [highlightId, spriteScene]);
+  }, [highlightId, scene]);
 
   // Climbable decor, per band. Grouped by band on purpose: a snail is drawn
   // INSIDE its band's `ParallaxGroup`, so it can only be given stems from the
@@ -380,28 +357,16 @@ export function AquariumCanvas({
       front: [],
       frontMost: [],
     };
-    if (sceneArtMode === "sprites") {
-      for (const piece of spriteScene?.pieces ?? []) {
-        const prop = climbPropFrom(piece.worldX, piece.worldY, piece.worldY + piece.rect.y);
-        if (prop) grouped[piece.layer].push(prop);
-      }
-    } else {
-      for (const piece of scene?.pieces ?? []) {
-        const prop = climbPropFrom(piece.worldX, piece.worldY, piece.worldY + piece.bbox.y);
-        if (prop) grouped[piece.layer].push(prop);
-      }
+    for (const piece of scene?.pieces ?? []) {
+      const prop = climbPropFrom(piece.worldX, piece.worldY, piece.worldY + piece.bbox.y);
+      if (prop) grouped[piece.layer].push(prop);
     }
     return grouped;
-  }, [sceneArtMode, scene, spriteScene]);
+  }, [scene]);
 
   const cameraX = useCameraX();
 
-  const renderDecor = (layer: SceneLayer) =>
-    sceneArtMode === "sprites" ? (
-      <SpriteLayerGroup pieces={spritesByLayer[layer]} />
-    ) : (
-      <SceneLayerGroup pieces={piecesByLayer[layer]} />
-    );
+  const renderDecor = (layer: SceneLayer) => <SceneLayerGroup pieces={piecesByLayer[layer]} />;
 
   return (
     <GestureDetector gesture={pan}>
@@ -420,11 +385,7 @@ export function AquariumCanvas({
                   fills however tall the actual screen is — the extra room a
                   portrait viewport has over this fixed-height scene reads as
                   more open water above the tank, never bigger decor. */}
-              {sceneArtMode === "sprites" ? (
-                <SpriteWater width={sceneBounds.width} height={size.height} />
-              ) : (
-                <AquariumWater width={sceneBounds.width} height={size.height} />
-              )}
+              <AquariumWater width={sceneBounds.width} height={size.height} />
               {/* Bottom-anchors the fixed-size scene within a taller viewport
                   — see `verticalOffset`'s doc. Everything pixel-sized off
                   `sceneBounds` (sand, decor, fish, bubbles) lives in here so
@@ -432,11 +393,7 @@ export function AquariumCanvas({
               <Group transform={[{ translateY: verticalOffset }]}>
                 {!plain && (
                   <ParallaxGroup factor={PARALLAX_FACTOR.front} cameraX={cameraX}>
-                    {sceneArtMode === "sprites" ? (
-                      <SpriteSubstrate width={sceneBounds.width} height={sceneBounds.height} />
-                    ) : (
-                      <AquariumSubstrate width={sceneBounds.width} height={sceneBounds.height} />
-                    )}
+                    <AquariumSubstrate width={sceneBounds.width} height={sceneBounds.height} />
                   </ParallaxGroup>
                 )}
                 {!plain && (
@@ -444,9 +401,11 @@ export function AquariumCanvas({
                     {renderDecor("far")}
                   </ParallaxGroup>
                 )}
-                {dead.map((f) => renderDead(f, sceneBounds))}
+                {dead.map((f) => renderDead(f, sceneBounds, roam))}
                 {plain
-                  ? alive.map((f) => renderAlive(f, sceneBounds, mode, shrinkToTankScale))
+                  ? alive.map((f) =>
+                      renderAlive(f, sceneBounds, undefined, mode, shrinkToTankScale),
+                    )
                   : FISH_LAYERS.map((layer) => (
                       <ParallaxGroup key={layer} factor={PARALLAX_FACTOR[layer]} cameraX={cameraX}>
                         {renderDecor(layer)}
@@ -456,6 +415,7 @@ export function AquariumCanvas({
                             renderAlive(
                               f,
                               sceneBounds,
+                              roam,
                               mode,
                               shrinkToTankScale,
                               climbByLayer[layer],

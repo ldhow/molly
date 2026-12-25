@@ -13,10 +13,14 @@ import { DEFAULT_SCENE_DESIGN } from "@/shared/aquarium/scene/scene-design";
 import type { Generator } from "@/shared/aquarium/scene/types";
 import { makeRng } from "@/shared/lib/rng";
 
-import { contactShadow, depthShade } from "./depth";
+import { contactShadow } from "./ground";
 import { catmullRomSample, ribbonPath } from "./ribbon";
 
 const DESIGN = DEFAULT_SCENE_DESIGN.species.cabomba;
+const CONTACT = DEFAULT_SCENE_DESIGN.contact;
+
+/** Needles drawn to each side of the stalk per whorl. */
+const NEEDLES_PER_SIDE = 4;
 
 export const generateCabomba: Generator = ({ seed, scale }) => {
   // Read at call time — see anubias.ts's identical note on why.
@@ -25,16 +29,23 @@ export const generateCabomba: Generator = ({ seed, scale }) => {
   const rng = makeRng(`cabomba-${seed}`);
   const stalkCount = DESIGN.stalkCountMin + Math.floor(rng() * DESIGN.stalkCountRange);
   const nodes: Node[] = [];
-  let bbox = { x: 0, y: 0, width: 1, height: 1 };
+  // Under the whole stalk cluster — sized from the cluster's SPREAD
+  // (`stalkSpacing` x count), not one stalk's width, which at 1.6px would
+  // give a pool smaller than the plant's own stem. See gen/ground.ts.
+  const ground = contactShadow(
+    (((stalkCount - 1) * DESIGN.stalkSpacing) / 2 + DESIGN.leafletLenMin * 2.2) *
+      scale *
+      CONTACT.radiusFactor,
+    CONTACT.strength,
+    CONTACT.squash,
+  );
+  nodes.push(ground.node);
+  let bbox = ground.box;
 
   for (let i = 0; i < stalkCount; i++) {
     const height = (DESIGN.heightMin + rng() * DESIGN.heightRange) * scale;
-    // Scaled, so the silhouette is scale-invariant — see the identical note
-    // in `plants.ts`'s `generateVallisneria` for why an unscaled lean turns a
-    // large clump into a rigid picket fence.
-    const lean =
-      ((i - (stalkCount - 1) / 2) * DESIGN.leanBase + (rng() - 0.5) * DESIGN.leanJitter) * scale;
-    const curve = (rng() - 0.5) * DESIGN.curveRange * scale;
+    const lean = (i - (stalkCount - 1) / 2) * DESIGN.leanBase + (rng() - 0.5) * DESIGN.leanJitter;
+    const curve = (rng() - 0.5) * DESIGN.curveRange;
     const baseX = (i - (stalkCount - 1) / 2) * DESIGN.stalkSpacing * scale;
     const spine: XY[] = [
       { x: baseX, y: 0 },
@@ -46,73 +57,47 @@ export const generateCabomba: Generator = ({ seed, scale }) => {
     nodes.push({
       kind: "path",
       d: ribbonPath(spine, (t) => stalkWidth * (1 - t * 0.4)),
-      paint: { type: "solid", color: STALK_COLOR, opacity: 0.85 },
+      paint: { type: "solid", color: STALK_COLOR },
     });
 
-    // Leaflets: sample the smoothed spine and put a WHORL at every other
-    // station — a fan of needles on BOTH sides at once, not a single needle
-    // alternating sides. Cabomba's whole read is feathery mass, and mass
-    // needs overlapping fans: at one needle per station this drew a bare
-    // stalk with a few specks attached, which is nothing like `cabomba.png`.
+    // Whorls: at every few stations up the stalk, a fan of fine needles to
+    // each side, angled toward the tip. Each whorl is a few plain strokes —
+    // radial symmetry is invisible at this size, the bottlebrush outline is
+    // all that reads. Needles are batched into one path per colour, so a
+    // stalk costs three draw calls however many whorls it carries.
     const sampled = catmullRomSample(spine);
-    let colorIdx = 0;
-    for (let s = 3; s < sampled.length - 2; s += 2) {
+    const batches: string[] = ["", "", ""];
+    let whorl = 0;
+    for (let s = 3; s < sampled.length - 1; s += 2) {
       const p = sampled[s];
       const prev = sampled[Math.max(0, s - 1)];
       const next = sampled[Math.min(sampled.length - 1, s + 1)];
-      const tangentDeg = (Math.atan2(next.y - prev.y, next.x - prev.x) * 180) / Math.PI;
-      // Whorls shorten toward the growing tip, the way a real stem's newest
-      // leaves haven't extended yet — this also stops the plant reading as a
-      // uniform-width brush cut off at the top.
-      const along = s / (sampled.length - 1);
-      const taper = 0.55 + 0.45 * Math.sin(Math.min(1, along * 1.15) * Math.PI);
-      const needleCount =
-        DESIGN.whorlNeedleCountMin + Math.floor(rng() * DESIGN.whorlNeedleCountRange);
-
-      for (const side of [-1, 1] as const) {
-        for (let n = 0; n < needleCount; n++) {
-          const fanT = needleCount === 1 ? 0.5 : n / (needleCount - 1);
-          // Fan centred on the stalk normal, opening `whorlArcDeg` wide.
-          const offsetDeg = (fanT - 0.5) * DESIGN.whorlArcDeg;
-          const leafletLen =
-            (DESIGN.leafletLenMin + rng() * DESIGN.leafletLenRange) * scale * taper;
-          nodes.push({
-            kind: "group",
-            children: [
-              {
-                kind: "path",
-                d: ribbonPath(
-                  [
-                    { x: 0, y: 0 },
-                    { x: leafletLen, y: 0 },
-                  ],
-                  (t) => 1.1 * scale * (1 - t * 0.55),
-                ),
-                paint: {
-                  type: "solid",
-                  // Needles at the OUTER edge of a fan point away from the
-                  // viewer, so they take the depth tint; the ones nearest
-                  // the fan's centre stay lit. Applied per-needle this is
-                  // what turns a flat feather stencil into a bottlebrush
-                  // with a near and a far side — see `depth.ts`.
-                  color: depthShade(
-                    LEAFLET_COLORS[colorIdx % LEAFLET_COLORS.length],
-                    Math.abs(fanT - 0.5) * 1.5,
-                  ),
-                  opacity: 0.9,
-                },
-              },
-            ],
-            transform: {
-              translateX: p.x,
-              translateY: p.y,
-              rotateDeg: tangentDeg + side * 90 + offsetDeg,
-            },
-          });
-          colorIdx++;
+      const tangent = Math.atan2(next.y - prev.y, next.x - prev.x);
+      const t = s / (sampled.length - 1);
+      // Whorls are fullest mid-stalk and close up toward the growing tip.
+      const len =
+        (DESIGN.leafletLenMin + rng() * DESIGN.leafletLenRange) *
+        scale *
+        (0.6 + 0.4 * Math.sin(Math.PI * Math.min(1, t * 1.05)));
+      for (const side of [-1, 1]) {
+        for (let k = 0; k < NEEDLES_PER_SIDE; k++) {
+          const a = tangent + side * (0.5 + (k / (NEEDLES_PER_SIDE - 1)) * 1.0);
+          const l = len * (0.75 + 0.25 * Math.sin((Math.PI * (k + 0.5)) / NEEDLES_PER_SIDE));
+          batches[whorl % 3] +=
+            `M ${p.x.toFixed(1)} ${p.y.toFixed(1)} L ${(p.x + Math.cos(a) * l).toFixed(1)} ${(p.y + Math.sin(a) * l).toFixed(1)} `;
         }
       }
+      whorl++;
     }
+    batches.forEach((d, c) => {
+      if (!d) return;
+      nodes.push({
+        kind: "path",
+        d,
+        paint: { type: "solid", color: LEAFLET_COLORS[c] },
+        stroke: { width: 1.5 * scale },
+      });
+    });
 
     bbox = unionBox(bbox, {
       x: baseX + lean + curve * 1.4 - height * 0.3,
@@ -122,11 +107,5 @@ export const generateCabomba: Generator = ({ seed, scale }) => {
     });
   }
 
-  const clumpHalf = ((stalkCount - 1) / 2) * DESIGN.stalkSpacing * scale + 8 * scale;
-  return {
-    nodes: [contactShadow(0, clumpHalf * 1.6, 0.22), ...nodes],
-    bbox,
-    anchors: [],
-    swayHeight: DESIGN.swayHeightFactor * scale,
-  };
+  return { nodes, bbox, anchors: [], swayHeight: DESIGN.swayHeightFactor * scale };
 };

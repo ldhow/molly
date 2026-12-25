@@ -52,7 +52,7 @@ export function useSpeciesUnlocks() {
   return useMemo(() => {
     const sessionRows = rows ?? [];
     const grantedSpecies = granted ?? [];
-    const entries = SPECIES_LIST.map((def) => ({
+    const entries = SPECIES_LIST.filter((def) => !def.unreleased).map((def) => ({
       def,
       // Mirrors `useUnlocks` — see `DEV_UNLOCK_ALL`.
       unlocked: DEV_UNLOCK_ALL || isSpeciesUnlocked(def, sessionRows, grantedSpecies),

@@ -1,16 +1,18 @@
 import { useRouter } from "expo-router";
 import { useMemo, useState } from "react";
-import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Alert, ScrollView, StyleSheet, Text, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import type { DecorItemRow } from "@/db/schema";
-import { composeSpriteScene } from "@/shared/aquarium";
+import { composeScene } from "@/shared/aquarium";
 import { Button } from "@/shared/components/button";
 import { CoinChip } from "@/shared/components/coin-chip";
+import { IconButton } from "@/shared/components/icon-button";
 import { EmptyState } from "@/shared/components/empty-state";
 import { ScreenContainer } from "@/shared/components/screen-container";
 import { TankView } from "@/shared/components/tank/tank-view";
 import { sandHeightFor } from "@/shared/constants/tank";
-import { palette, radius, spacing } from "@/shared/constants/theme";
+import { fonts, palette, radius, spacing } from "@/shared/constants/theme";
 import { autoPlaceXFraction } from "@/shared/decor/auto-place";
 import { getDecorDef } from "@/shared/decor/catalog";
 import { decorResellPriceOf } from "@/shared/decor/pricing";
@@ -28,6 +30,7 @@ import { PlacementToolbar, type PlacementState } from "../components/placement-t
 
 export function DecorateScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const { fish } = useOwnedFish();
   const userScape = useUserScape();
   const { all: items } = useOwnedDecor();
@@ -41,14 +44,14 @@ export function DecorateScreen() {
   const resell = useResellDecorMutation();
 
   // Hit-testable pieces for tap-to-select on the canvas — the EXACT same
-  // pure composition `AquariumCanvas` renders from (see its `composeSpriteScene`
+  // pure composition `AquariumCanvas` renders from (see its `composeScene`
   // re-export doc), run a second time here with the SAME dimensions and
   // substrate math it uses (this screen doesn't pass `pannable`, so its
   // `sceneBounds` is just the viewport — this canvas's measured size).
   const hitPieces = useMemo(() => {
     if (!userScape || canvasSize.width <= 0 || canvasSize.height <= 0) return [];
     const substrateY = canvasSize.height - sandHeightFor(canvasSize.height);
-    return composeSpriteScene(userScape, canvasSize.width, canvasSize.height, substrateY).pieces;
+    return composeScene(userScape, canvasSize.width, canvasSize.height, substrateY).pieces;
   }, [userScape, canvasSize]);
 
   const selectedRow = items.find((row) => row.id === selectedId) ?? null;
@@ -115,7 +118,7 @@ export function DecorateScreen() {
     const price = decorResellPriceOf(selectedRow.pricePaid);
     Alert.alert(
       "Sell this item?",
-      `Sell your ${selectedDef.name} back for ${price} coins? This is permanent.`,
+      `You get ${price} ${price === 1 ? "coin" : "coins"} back for your ${selectedDef.name}.`,
       [
         { text: "Cancel", style: "cancel" },
         {
@@ -133,8 +136,10 @@ export function DecorateScreen() {
   return (
     <ScreenContainer edgeToEdge>
       <View style={styles.header}>
-        <Button label="‹ Back" variant="ghost" onPress={() => router.back()} />
-        <Text style={styles.title}>Arrange your tank</Text>
+        <IconButton icon="back" accessibilityLabel="Back" onPress={() => router.back()} />
+        <Text style={styles.title} accessibilityRole="header">
+          Decorate
+        </Text>
         <CoinChip />
       </View>
 
@@ -179,7 +184,7 @@ export function DecorateScreen() {
             selected item. */}
         {isDragging ? null : selectedRow && selectedDef && currentState ? (
           <View style={styles.toolbarPopup}>
-            <Text style={styles.dragHint}>Drag anywhere on the tank to move it.</Text>
+            <Text style={styles.dragHint}>Drag it to move it</Text>
             <PlacementToolbar
               def={selectedDef}
               state={currentState}
@@ -190,31 +195,40 @@ export function DecorateScreen() {
             />
           </View>
         ) : (
-          <Pressable style={styles.fab} onPress={() => setInventoryOpen(true)}>
-            <Text style={styles.fabText}>
-              🎒 Items{items.length > 0 ? ` (${items.length})` : ""}
-            </Text>
-          </Pressable>
+          <Button
+            icon="plant"
+            label={items.length > 0 ? `Your decor (${items.length})` : "Your decor"}
+            onPress={() => setInventoryOpen(true)}
+            style={[styles.fab, { bottom: insets.bottom + spacing.md }]}
+          />
         )}
 
         {inventoryOpen ? (
           <View style={styles.inventorySheet}>
             <View style={styles.inventoryHeader}>
-              <Text style={styles.inventoryTitle}>Your items</Text>
-              <Pressable onPress={() => setInventoryOpen(false)} hitSlop={8}>
-                <Text style={styles.inventoryClose}>✕</Text>
-              </Pressable>
+              <Text style={styles.inventoryTitle}>Your decor</Text>
+              <IconButton
+                icon="close"
+                accessibilityLabel="Close"
+                onPress={() => setInventoryOpen(false)}
+              />
             </View>
             <ScrollView
               showsVerticalScrollIndicator={false}
-              contentContainerStyle={styles.inventoryContent}
+              contentContainerStyle={[
+                styles.inventoryContent,
+                { paddingBottom: insets.bottom + spacing.md },
+              ]}
             >
               {items.length === 0 ? (
-                <EmptyState
-                  emoji="🛍️"
-                  title="Nothing to arrange yet"
-                  caption="Buy something from the Decor Store first."
-                />
+                <View>
+                  <EmptyState
+                    icon="plant"
+                    title="Nothing to place yet"
+                    caption="Pick something up in the shop first."
+                  />
+                  <Button label="Open the shop" onPress={() => router.push("/decor-store")} />
+                </View>
               ) : (
                 <InventoryStrip items={items} selectedId={selectedId} onSelect={selectItem} />
               )}
@@ -231,21 +245,18 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    paddingHorizontal: spacing.md,
+    paddingRight: spacing.md,
     paddingBottom: spacing.sm,
   },
-  title: { color: palette.text, fontSize: 16, fontWeight: "700" },
-  canvasWrap: { flex: 1, backgroundColor: palette.waterBottom },
-  fab: {
-    position: "absolute",
-    right: spacing.md,
-    bottom: spacing.md,
-    backgroundColor: palette.accent,
-    borderRadius: radius.pill,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
+  title: {
+    flex: 1,
+    color: palette.text,
+    fontFamily: fonts.displayHeavy,
+    fontSize: 24,
+    lineHeight: 34,
   },
-  fabText: { color: "#03222f", fontWeight: "700", fontSize: 13 },
+  canvasWrap: { flex: 1, backgroundColor: palette.waterBottom },
+  fab: { position: "absolute", right: spacing.md, bottom: spacing.lg },
   toolbarPopup: {
     position: "absolute",
     left: spacing.md,
@@ -254,12 +265,14 @@ const styles = StyleSheet.create({
     gap: spacing.xs,
   },
   dragHint: {
-    color: palette.textFaint,
-    fontSize: 11,
-    textAlign: "center",
-    backgroundColor: "rgba(4, 18, 29, 0.55)",
-    borderRadius: radius.sm,
-    paddingVertical: 2,
+    alignSelf: "center",
+    color: palette.text,
+    fontSize: 14,
+    backgroundColor: palette.scrim,
+    borderRadius: radius.pill,
+    overflow: "hidden",
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.xs,
   },
   inventorySheet: {
     position: "absolute",
@@ -270,18 +283,15 @@ const styles = StyleSheet.create({
     backgroundColor: palette.surface,
     borderTopLeftRadius: radius.lg,
     borderTopRightRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: palette.border,
   },
   inventoryHeader: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    padding: spacing.md,
-    borderBottomWidth: 1,
-    borderBottomColor: palette.border,
+    paddingLeft: spacing.md,
+    paddingRight: spacing.xs,
+    paddingTop: spacing.sm,
   },
-  inventoryTitle: { color: palette.text, fontSize: 15, fontWeight: "700" },
-  inventoryClose: { color: palette.textDim, fontSize: 16, fontWeight: "700" },
+  inventoryTitle: { color: palette.text, fontFamily: fonts.display, fontSize: 20, lineHeight: 28 },
   inventoryContent: { padding: spacing.md },
 });

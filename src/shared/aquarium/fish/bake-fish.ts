@@ -25,26 +25,17 @@ import {
   type Paint,
   type XY,
 } from "@/shared/aquarium/core/ir";
-import {
-  BODY_KEYLINE,
-  countershadeStops,
-  FIN_MEMBRANE,
-  finTipAlpha,
-  iridescenceBands,
-  keylineColor,
-  LIGHT_DIR,
-  RIM_TINT,
-  SPECULAR_TINT,
-  tinted,
-} from "@/shared/aquarium/core/shading";
+import { lerp, seededKey } from "@/shared/aquarium/core/pigment-toolkit";
 import type { SkiaApi } from "@/shared/aquarium/core/skia-types";
 import { getColorDef } from "@/shared/fish/catalog";
 import type { ColorDef, FishTraits, LifeStage } from "@/shared/fish/types";
-import { darken, rgba } from "@/shared/lib/color";
+import { contrastRatio, darken, mix, parseHex, rgba } from "@/shared/lib/color";
+import { makeRng } from "@/shared/lib/rng";
 
 import { buildFishAnatomy, type FishAnatomy, type FishFins } from "./anatomy";
 import { EYE_RADIUS, eyeNodes, eyeStyleFor, type EyeStyleId } from "./eyes";
 import type { FinShape } from "./fins";
+import { finInkNodes } from "./ink";
 import { aquariumColorDef } from "./pattern-defs";
 import {
   materialFor,
@@ -54,6 +45,9 @@ import {
   sparklePrimitives,
   type PigmentGeom,
 } from "./pigment";
+import { glow, lineOn, shade, vividPalette } from "./tone";
+
+const mixHex = (a: string, b: string, t: number) => mix(a, parseHex(b) ?? [0, 0, 0], t);
 
 /** Vertical squish per life stage — same values the old renderer uses. */
 export const STAGE_SQUISH: Record<LifeStage, number> = {
@@ -91,16 +85,16 @@ const STAGE_FIN_ALPHA: Record<LifeStage, Record<FinKey, number>> = {
     pelvicFar: 0,
     pectoralNear: 0,
     pectoralFar: 0,
-    caudal: 0.5,
+    caudal: 0.65,
   },
   juvenile: {
-    dorsal: 0.6,
-    anal: 0.55,
-    pelvicNear: 0.55,
-    pelvicFar: 0.4,
-    pectoralNear: 0.7,
-    pectoralFar: 0.5,
-    caudal: 0.85,
+    dorsal: 0.8,
+    anal: 0.78,
+    pelvicNear: 0.78,
+    pelvicFar: 0.6,
+    pectoralNear: 0.8,
+    pectoralFar: 0.6,
+    caudal: 0.9,
   },
   adult: {
     dorsal: 1,
@@ -135,85 +129,102 @@ export interface FishAquariumSpec {
   anatomy: FishAnatomy;
 }
 
+interface FinLook {
+  fill: Paint;
+  /** Drawn on the membrane, under the rays: skin running onto the tail, fin markings. */
+  markings?: Node[];
+  rayColor: string;
+  edgeColor: string;
+  /** Path to ink. The caudal passes its bridged rim so its root edge is never outlined. */
+  strokeD: string;
+}
+
 /**
- * One fin as a translucent membrane: root-opaque gradient fill, multiply ray
- * lines, a plusLighter light-catch along the pivot->tip axis, and a soft
- * outline — the "dark near the body, lighter toward the edges" look real fin
- * illustration references describe. `isolate: true` is mandatory: the
- * multiply rays and plusLighter catch must composite against the fin's own
- * fill, not whatever the water or body behind it happens to be.
+ * One fin as a translucent membrane: a fill that thins toward the margin,
+ * soft shade beside every ray so the webbing looks pleated, fine rays forking
+ * at the edge, a denser margin band, and a thin ink line. `isolate` matters:
+ * the multiply and screen passes must act on the fin, not the water behind it.
  */
-function finMembraneNodes(
-  fin: FinShape,
-  membranePaint: Paint,
-  rayColor: string,
-  outlineColor: string,
-  /**
-   * Path to stroke for the keyline, if different from the fin's own closed
-   * `d` — the caudal fin passes `undefined` here (its hub-radiating edges
-   * are covered by `silhouetteStrokeD` instead, see `buildFishAquariumSpec`)
-   * so it isn't outlined twice at the peduncle.
-   */
-  strokeD: string | null = fin.d,
-  /**
-   * Drawn between the membrane fill and the rays — the caudal's peduncle
-   * continuation (see `buildFishAquariumSpec`). Inside the group so it
-   * inherits the fin's own alpha and isolation, and UNDER the rays so the
-   * ray structure still reads across the root.
-   */
-  rootBlend: Node | null = null,
-): Node {
+function finMembraneNodes(fin: FinShape, look: FinLook): Node {
+  const { fill, markings = [], rayColor, edgeColor, strokeD } = look;
+  // Merged into one path each: same pixels, a fraction of the draws.
+  const rays = fin.rays.join(" ");
+  const branches = fin.branches.join(" ");
   const children: Node[] = [
-    { kind: "path", d: fin.d, paint: membranePaint },
-    ...(rootBlend ? [rootBlend] : []),
-    // Rays carry more of the fin now that the membrane is translucent: at
-    // tank scale the fill alone no longer reads, and the rays are what keep
-    // a see-through fin legible. See `FIN_MEMBRANE.RAY_BOOST`.
-    ...fin.rays.map((d): Node => ({
+    { kind: "path", d: fin.d, paint: fill },
+    ...markings,
+    {
       kind: "path",
-      d,
-      paint: {
-        type: "solid",
-        color: rayColor,
-        opacity: Math.min(1, fin.rayAlpha * FIN_MEMBRANE.RAY_BOOST),
-      },
-      stroke: { width: 1 },
-      blend: "multiply",
-      clip: fin.d,
-    })),
+      d: rays,
+      paint: { type: "solid", color: rayColor, opacity: fin.rayAlpha * 0.36 },
+      stroke: { width: 1.9 },
+      blur: 0.7,
+    },
+    {
+      kind: "path",
+      d: rays,
+      paint: { type: "solid", color: rayColor, opacity: fin.rayAlpha },
+      stroke: { width: 0.6 },
+    },
+    {
+      kind: "path",
+      d: branches,
+      paint: { type: "solid", color: rayColor, opacity: fin.rayAlpha * 0.75 },
+      stroke: { width: 0.42 },
+    },
+    // Light passing through the middle of the membrane.
     {
       kind: "path",
       d: fin.d,
-      blend: "plusLighter",
-      blur: 2,
-      clip: fin.d,
+      blend: "screen",
       paint: {
         type: "linear",
-        from: fin.pivot,
-        to: fin.tip,
+        from: fin.gradFrom,
+        to: fin.gradTo,
         stops: [
-          { offset: 0, color: "rgba(255,255,255,0)" },
-          { offset: 0.35, color: "rgba(255,255,255,0.13)" },
-          { offset: 1, color: "rgba(255,255,255,0)" },
+          { offset: 0.1, color: "rgba(255,255,255,0)" },
+          { offset: 0.5, color: "rgba(255,255,255,0.16)" },
+          { offset: 0.85, color: "rgba(255,255,255,0)" },
         ],
       },
     },
-  ];
-  // Fin keyline — now a hint rather than a drawn edge. The membrane itself
-  // carries the shape once it is genuinely translucent; a 0.62-alpha 1.5px
-  // line around a see-through fin re-creates exactly the solid-paddle read
-  // the translucency exists to remove. `null` skips this node entirely
-  // (caudal — see `strokeD`'s doc comment above).
-  if (strokeD) {
-    children.push({
+    {
       kind: "path",
-      d: strokeD,
-      paint: { type: "solid", color: outlineColor, opacity: FIN_MEMBRANE.KEYLINE_ALPHA },
-      stroke: { width: FIN_MEMBRANE.KEYLINE_WIDTH },
-      blur: FIN_MEMBRANE.KEYLINE_BLUR,
-    });
+      d: fin.rimD,
+      paint: { type: "solid", color: edgeColor, opacity: 0.4 },
+      stroke: { width: 3.2 },
+      blur: 1.1,
+    },
+  ];
+  return {
+    kind: "group",
+    opacity: Math.min(1, fin.alpha),
+    isolate: true,
+    children: [
+      { kind: "group", children, clip: fin.d, isolate: true },
+      {
+        kind: "path",
+        d: strokeD,
+        paint: { type: "solid", color: edgeColor, opacity: 0.78 },
+        stroke: { width: 0.95 },
+      },
+    ],
+  };
+}
+
+/** Rows of soft dots between the rays — the spangled fins of a dalmatian or gold-dust molly. */
+function finSpots(fin: FinShape, color: string, seedKey: string, density: number): Node[] {
+  const rng = makeRng(seedKey);
+  let d = "";
+  for (const s of [0.3, 0.48, 0.66, 0.82]) {
+    for (let t = 0.08; t < 0.95; t += 0.1) {
+      if (rng() > density) continue;
+      const c = fin.at(t + (rng() - 0.5) * 0.05, s + (rng() - 0.5) * 0.08);
+      const r = lerp(0.7, 1.7, rng());
+      d += ellipsePathD(c.x, c.y, r * 1.25, r, 2) + " ";
+    }
   }
-  return { kind: "group", children, opacity: fin.alpha, isolate: true };
+  return d ? [{ kind: "path", d, paint: { type: "solid", color, opacity: 0.68 }, blur: 0.35 }] : [];
 }
 
 function finsBbox(fins: FishFins): Box {
@@ -236,16 +247,12 @@ export function buildFishAquariumSpec(
   eyeStyle?: EyeStyleId,
 ): FishAquariumSpec {
   const anatomy = buildFishAnatomy(traits);
-  const { landmarks, outlineD, silhouetteStrokeD, fins } = anatomy;
+  const { landmarks, outlineD, fins } = anatomy;
   const aquaDef = aquariumColorDef(def);
   const material = materialFor(def.rarity.tier);
   const seed = traits.patternSeed ?? 0;
-  const p = aquaDef.palette;
-  // Every line on this fish — fin keylines, the gill crease, the eye ring —
-  // shares the body contour's tone so they read as one animal's shading
-  // rather than an ink pass laid over it. `coolShadow` via `keylineColor`,
-  // not `darken`: mixing toward black gave a dead, hueless line.
-  const outlineColor = keylineColor(p.back);
+  const p = vividPalette(aquaDef.palette);
+  const outlineColor = shade(p.back, 0.62);
 
   const pigmentGeom: PigmentGeom = {
     d: outlineD,
@@ -259,567 +266,389 @@ export function buildFishAquariumSpec(
     peduncleTop: landmarks.peduncleTop,
     halfHeight: landmarks.halfHeight,
   };
-  const bp = landmarks.backPeak.y;
-  const belly = landmarks.bellyLow.y;
-  const px = landmarks.peduncleTop.x;
-
-  // Every lighting cue below derives its placement from the one shared
-  // `LIGHT_DIR` ("update 2d fish v2" plan Part E), which now lives in
-  // `core/shading.ts` so the five creature renderers agree with the fish
-  // about where the light comes from. Previously each cue (counter-shading
-  // axis, gloss position, rim axis, AO shadow centre) was placed
-  // independently and didn't visually agree; this is what makes them read as
-  // one coherent light hitting a volumetric form instead of four unrelated
-  // glows.
-  const bodyCx = (landmarks.nose.x + px) / 2;
-  const bodyCy = (bp + belly) / 2;
-
-  // Face anchors, as fractions of the head (u-position + a fraction of the
-  // local top/bottom half-height) rather than absolute pixel offsets from
-  // the nose plane — a re-sculpted snout moves them automatically, which the
-  // previous hand-tuned "nose.x + 21 / + 19 / + 20" constants could not do.
-  const U_EYE = 0.155;
-  const U_GILL = 0.26;
+  const H = landmarks.halfHeight;
   const xAt = (u: number) => landmarks.x0 + u * landmarks.length;
-  const topAt = (u: number) => -anatomy.baseTop(u);
-  // How much deeper this body is than the standard body's own head — the
-  // gill patch's hand-authored shape (proven to look right) scales with it
-  // instead of a fixed-size patch looking undersized on balloon's head.
-  const gillScale = landmarks.halfHeight / 28.5;
+  /** Body-relative point: `v` runs 0 (back) to 1 (belly) at `u`. */
+  const at = (u: number, v: number): XY => {
+    const cu = Math.max(0, Math.min(1, u));
+    return { x: xAt(u), y: lerp(-anatomy.baseTop(cu), anatomy.baseBottom(cu), v) };
+  };
+  /**
+   * A band following the body's own contour. All body lighting is built from
+   * these: light and shade that run along the back and belly describe a round
+   * body, where gradients placed in screen space sit on it like stickers.
+   */
+  const contour = (u0: number, u1: number, v0: number, v1: number, taper = false): string => {
+    const STEPS = 28;
+    const mid = (v0 + v1) / 2;
+    const width = (t: number) => (taper ? Math.sqrt(Math.sin(Math.PI * t)) : 1);
+    const upper: XY[] = [];
+    const lower: XY[] = [];
+    for (let i = 0; i <= STEPS; i++) {
+      const t = i / STEPS;
+      const u = lerp(u0, u1, t);
+      upper.push(at(u, mid + (v0 - mid) * width(t)));
+      lower.push(at(u, mid + (v1 - mid) * width(t)));
+    }
+    return (
+      [...upper, ...lower.reverse()]
+        .map((q, i) => `${i ? "L" : "M"} ${q.x.toFixed(2)} ${q.y.toFixed(2)}`)
+        .join(" ") + " Z"
+    );
+  };
 
-  // A real membrane, not a paddle — see `FIN_MEMBRANE`'s header for why the
-  // root stays nearly opaque, why the hue is deliberately left alone, and
-  // what the tip floor is protecting.
-  const tipAlpha = finTipAlpha(material.finTrail);
-  const finPaint = (pivot: XY, tip: XY): Paint => ({
+  const finAlphaMul = STAGE_FIN_ALPHA[stage];
+  const detailOpacity = STAGE_DETAIL_OPACITY[stage];
+  const rayColor = lineOn(p.fin, 0.55);
+  const finEdge = shade(p.fin, 0.55);
+
+  const pattern = aquaDef.pattern;
+  const spotColor =
+    pattern.type === "speckle" || (pattern.type === "spots" && pattern.onFins)
+      ? pattern.color
+      : null;
+  const markingsFor = (f: FinShape, key: FinKey): Node[] => {
+    if (pattern.type === "ink") {
+      const ink = key === "dorsal" ? pattern.dorsal : key === "caudal" ? pattern.caudal : undefined;
+      if (!ink || detailOpacity < 1) return [];
+      return finInkNodes(f, ink, seededKey(`fin-ink-${key}-${def.id}`, seed));
+    }
+    if (!spotColor || detailOpacity < 1) return [];
+    // Dark dots vanish on a dark fin; use the body colour there instead.
+    const color = contrastRatio(spotColor, p.fin) < 1.6 ? p.mid : spotColor;
+    return finSpots(f, color, seededKey(`fin-${key}-${def.id}`, seed), 0.42);
+  };
+
+  const finFill = (f: FinShape, root: string): Paint => ({
     type: "linear",
-    from: pivot,
-    to: tip,
+    from: f.gradFrom,
+    to: f.gradTo,
     stops: [
-      { offset: 0, color: rgba(darken(p.fin, 0.24), FIN_MEMBRANE.ROOT_ALPHA) },
-      { offset: 0.55, color: rgba(p.fin, FIN_MEMBRANE.MID_ALPHA) },
-      { offset: 1, color: rgba(p.fin, tipAlpha) },
+      { offset: 0, color: rgba(root, 0.98) },
+      { offset: 0.3, color: rgba(p.fin, 0.93) },
+      { offset: 0.7, color: rgba(p.fin, 0.8) },
+      { offset: 1, color: rgba(glow(p.fin, 0.16), 0.4 + material.finTrail * 0.36) },
     ],
   });
-  const rayColor = darken(p.finRay, 0.1);
-  const finAlphaMul = STAGE_FIN_ALPHA[stage];
-  // Returns `null` (rather than a zero-opacity node) when a fin hasn't grown
-  // in yet at this stage — `fry` skips every fin but the caudal this way.
-  // `mul >= 1` (adult, the common case) reuses `f` unchanged so the output is
-  // byte-identical to the pre-stage code path.
-  /**
-   * Where a fin actually leaves the flank: `sink` units along the hub->tip
-   * axis from the buried `pivot`.
-   *
-   * The membrane gradient used to be anchored at `pivot` itself, which for
-   * every sunk fin (dorsal 7, anal 8/6, pelvic 4) put the dark opaque root
-   * stop INSIDE the body where it is covered by the skin fill. The visible
-   * fin therefore started partway along the ramp and read as one flat slab
-   * of colour — the dorsal on the pale varieties looked like a lobe floating
-   * above the back rather than something growing out of it. Anchoring here
-   * gives the visible part of every fin the full dark-root -> translucent-tip
-   * fall-off the membrane design always intended. The caudal and pectorals
-   * have `sink` 0-1, so they are unaffected.
-   */
-  const emergence = (f: FinShape): XY => {
-    const dx = f.tip.x - f.pivot.x;
-    const dy = f.tip.y - f.pivot.y;
-    const len = Math.hypot(dx, dy) || 1;
-    return { x: f.pivot.x + (dx / len) * f.sink, y: f.pivot.y + (dy / len) * f.sink };
-  };
-  const fin = (f: FinShape, key: FinKey): Node | null => {
+  // `null` when the fin hasn't grown in yet at this stage.
+  const fin = (key: Exclude<FinKey, "caudal">, spotted = false): Node | null => {
     const mul = finAlphaMul[key];
     if (mul <= 0) return null;
-    const scaled = mul >= 1 ? f : { ...f, alpha: f.alpha * mul };
-    return finMembraneNodes(scaled, finPaint(emergence(f), f.tip), rayColor, outlineColor);
+    const f = { ...fins[key], alpha: fins[key].alpha * mul };
+    return finMembraneNodes(f, {
+      fill: finFill(f, shade(p.fin, 0.22)),
+      markings: spotted ? markingsFor(f, key) : [],
+      rayColor,
+      edgeColor: finEdge,
+      strokeD: key === "pectoralNear" ? f.rimD : f.d,
+    });
   };
 
-  // The caudal's own root tone: `p.mid` is the body skin gradient's own
-  // middle stop, and the caudal hub sits at `peduncleMidY` — "the vertical
-  // centre of the peduncle" per `anatomy.ts`'s `Landmarks` doc — so this is
-  // the body's own colour at exactly the point the tail continues from,
-  // full opacity, before easing into the fin's own tint. Without this the
-  // tail was a differently-tinted, already-translucent membrane butting
-  // straight against the opaque body at the peduncle — a colour seam on top
-  // of (and independent from) the ink-outline seam `silhouetteStrokeD`
-  // fixes below.
-  const caudalPaint: Paint = {
+  const skinGradient = (alpha: number): Paint => ({
     type: "linear",
-    from: fins.caudal.pivot,
-    to: fins.caudal.tip,
+    from: landmarks.peduncleTop,
+    to: { x: landmarks.peduncleTop.x, y: landmarks.peduncleBottom.y },
     stops: [
-      { offset: 0, color: rgba(p.mid, FIN_MEMBRANE.CAUDAL_HUB_ALPHA) },
-      { offset: 0.34, color: rgba(darken(p.fin, 0.24), FIN_MEMBRANE.CAUDAL_ROOT_ALPHA) },
-      { offset: 0.62, color: rgba(p.fin, FIN_MEMBRANE.MID_ALPHA) },
-      { offset: 1, color: rgba(p.fin, tipAlpha) },
+      { offset: 0, color: rgba(p.back, alpha) },
+      { offset: 0.5, color: rgba(p.mid, alpha) },
+      { offset: 1, color: rgba(glow(p.mid, 0.12), alpha) },
     ],
-  };
+  });
 
   const nodes: Node[] = [];
   const pushIf = (target: Node[], node: Node | null) => {
     if (node) target.push(node);
   };
-
-  // Behind the body, buried at the root by the opaque skin fill drawn next.
-  pushIf(nodes, fin(fins.pectoralFar, "pectoralFar"));
-  pushIf(nodes, fin(fins.pelvicFar, "pelvicFar"));
-  // `strokeD: null` — the caudal's outer margin is already inked as part of
-  // `silhouetteStrokeD` below (one continuous line with the body), and its
-  // hub-radiating edges are buried under the skin fill same as any other
-  // "behind" fin; stroking `fin.d` here too would double-ink the same rim.
-  const caudalMul = finAlphaMul.caudal;
-  if (caudalMul > 0) {
-    const caudalFin =
-      caudalMul >= 1 ? fins.caudal : { ...fins.caudal, alpha: fins.caudal.alpha * caudalMul };
-    // THE BODY DOES NOT STOP AT THE PEDUNCLE.
-    //
-    // The body fill carries a VERTICAL counter-shading ramp (dark dorsal ->
-    // silver ventral) right up to the peduncle plane. The caudal's own
-    // gradient runs pivot->tip, so at the root it is one FLAT horizontal
-    // band. Two surfaces meeting along a vertical line, one graded across
-    // that line and one not, read as two pieces glued together at EVERY
-    // height — which is why matching the average tone (the `p.mid` hub stop
-    // above) was never enough on its own, and why the tail still looked
-    // detached once fin translucency made the mismatch easier to see.
-    //
-    // The fix carries the body's own ramp a SHORT way into the tail, on a
-    // slab clipped to the caudal's fill whose alpha blurs out rearward.
-    // `blur` here is MASK blur, so it softens the slab's alpha while the
-    // vertical gradient inside it stays crisp — that is the whole trick.
-    //
-    // REACH IS THE WHOLE BALANCE, and it is easy to get wrong in the
-    // generous direction: a first attempt at 0.4 of the tail with a matching
-    // blur left goldDust's near-black caudal painted gold and zebra's white,
-    // i.e. it fixed the seam by deleting the fin's own colour. This models a
-    // fleshy peduncle stub, nothing more — past it the membrane is the
-    // membrane.
-    const caudalLen = Math.max(1, fins.caudal.tip.x - px);
-    const rootReach = px + caudalLen * 0.12;
-    const rootFront = px - landmarks.halfHeight * 1.2;
-    const rootTop = bp * 1.6;
-    const rootBottom = belly * 1.6;
-    const caudalRootBlend: Node = {
-      kind: "path",
-      d:
-        `M ${F(rootFront)} ${F(rootTop)} L ${F(rootReach)} ${F(rootTop)} ` +
-        `L ${F(rootReach)} ${F(rootBottom)} L ${F(rootFront)} ${F(rootBottom)} Z`,
-      clip: fins.caudal.d,
-      blur: caudalLen * 0.1,
-      paint: {
-        type: "linear",
-        from: { x: 0, y: bp },
-        to: { x: 0, y: belly },
-        stops: countershadeStops(p.back, p.mid, p.belly),
-      },
-    };
-    nodes.push(
-      finMembraneNodes(caudalFin, caudalPaint, rayColor, outlineColor, null, caudalRootBlend),
-    );
-  }
-  pushIf(nodes, fin(fins.dorsal, "dorsal"));
-  pushIf(nodes, fin(fins.anal, "anal"));
-  pushIf(nodes, fin(fins.pelvicNear, "pelvicNear"));
-
-  // How developed this fish's colouring is at this stage — pattern, scale
-  // texture, shimmer and sparkle all fall under "detail" and fade in
-  // together (0 for `fry`: a flat, featureless little body; 1 for `adult`:
-  // unwrapped, byte-identical to the pre-stage code path).
-  const detailOpacity = STAGE_DETAIL_OPACITY[stage];
   const pushStaged = (target: Node[], children: Node[]) => {
     if (!children.length) return;
     if (detailOpacity >= 1) target.push(...children);
     else target.push({ kind: "group", children, opacity: detailOpacity, isolate: true });
   };
 
-  // The opaque body skin — everything above this line has its root buried.
-  const skinAlbedo: Node[] = [
+  // Behind the body, buried at the root by the opaque skin drawn next.
+  pushIf(nodes, fin("pectoralFar"));
+  pushIf(nodes, fin("pelvicFar"));
+  if (finAlphaMul.caudal > 0) {
+    const f = { ...fins.caudal, alpha: fins.caudal.alpha * finAlphaMul.caudal };
+    // Skin colour bleeding along the rays, in two reaches, so the body fades
+    // into the tail instead of ending at it.
+    const bleed = (reach: number): string => {
+      let d = "";
+      for (let i = 0; i < 9; i++) {
+        const t = i / 8;
+        const s = reach * (i % 2 ? 0.8 : 1);
+        const a = f.at(Math.max(0, t - 0.05), 0);
+        const b = f.at(Math.min(1, t + 0.05), 0);
+        const e = f.at(t, s);
+        d += `M ${F(a.x - 3)} ${F(a.y - 1)} L ${F(e.x)} ${F(e.y)} L ${F(b.x - 3)} ${F(b.y + 1)} Z `;
+      }
+      return d;
+    };
+    nodes.push(
+      finMembraneNodes(f, {
+        fill: finFill(f, mixHex(p.mid, p.fin, 0.35)),
+        markings: [
+          { kind: "path", d: bleed(0.62), paint: skinGradient(0.5), blur: 2.4 },
+          { kind: "path", d: bleed(0.36), paint: skinGradient(1), blur: 1.8 },
+          ...markingsFor(f, "caudal"),
+        ],
+        rayColor,
+        edgeColor: finEdge,
+        strokeD: anatomy.caudalStrokeD,
+      }),
+    );
+  }
+  pushIf(nodes, fin("dorsal", true));
+  pushIf(nodes, fin("anal"));
+  pushIf(nodes, fin("pelvicNear"));
+
+  // --- Skin: counter-shading, pattern, scales. ---
+  const skin: Node[] = [
+    { kind: "path", d: outlineD, paint: { type: "solid", color: p.mid } },
     {
       kind: "path",
-      d: outlineD,
-      paint: {
-        type: "linear",
-        from: { x: 0, y: bp },
-        to: { x: 0, y: belly },
-        // Real counter-shading, not a same-hue value ramp — see
-        // `countershadeStops`. The catalogue's own back/mid/belly still own
-        // the variety's colour; only the ramp's shape changed.
-        stops: countershadeStops(p.back, p.mid, p.belly),
-      },
+      d: contour(-0.1, 1.08, -0.2, 0.26),
+      paint: { type: "solid", color: p.back },
+      blur: H * 0.17,
+    },
+    {
+      kind: "path",
+      d: contour(-0.1, 1.08, 0.74, 1.2),
+      paint: { type: "solid", color: p.belly },
+      blur: H * 0.17,
+    },
+    // A warm, saturated flush through the middle of the flank.
+    {
+      kind: "path",
+      d: contour(0.2, 0.98, 0.34, 0.6, true),
+      paint: { type: "solid", color: glow(p.mid, 0.3), opacity: 0.5 },
+      blur: H * 0.14,
     },
   ];
   const shimmer =
     detailOpacity > 0 && def.shimmer
       ? shimmerPrimitive(def.shimmer, pigmentGeom, material, seed)
       : null;
-  const detailNodes: Node[] =
-    detailOpacity > 0
-      ? [
-          ...patternPrimitives(def.id, aquaDef.pattern, pigmentGeom, material, seed),
-          ...(shimmer ? [shimmer.base] : []),
-          ...scalePrimitives(def, pigmentGeom, material, outlineD, seed),
-          // Structural colour, over the pigment it competes with. Grouped
-          // with the other "detail" so it fades in with life stage (a fry has
-          // no sheen yet) and stays UNDER the core shadow/AO below, which is
-          // what keeps the sheen from glowing on the fish's shadow side.
-          ...iridescenceBands(outlineD, p.mid, bp, belly),
-        ]
-      : [];
-  pushStaged(skinAlbedo, detailNodes);
+  if (detailOpacity > 0) {
+    pushStaged(skin, [
+      ...patternPrimitives(def.id, pattern, pigmentGeom, material, seed),
+      ...(shimmer ? [shimmer.base] : []),
+      ...scalePrimitives(def, pigmentGeom, material, outlineD, seed),
+    ]);
+  }
 
-  const skin: Node[] = [...skinAlbedo];
-  // Curvature-aware core shadow, replacing the old straight top-to-bottom
-  // counter-shading gradient (Part E). A RADIAL gradient centred off to the
-  // LIGHT_DIR side of the body, with an elliptical scale matching the
-  // body's own aspect, reads as wrapping around a lit cylinder rather than
-  // a flat top-lit/bottom-lit fade: the light-facing flank sits close to
-  // the gradient's bright centre, the far flank sits near its dark edge.
-  // The final stop bounces back up slightly instead of crushing to black —
-  // a cheap stand-in for ambient/bounce light on the shadow side.
-  const shadeCx = bodyCx + LIGHT_DIR.x * landmarks.halfHeight * 1.1;
-  const shadeCy = bodyCy + LIGHT_DIR.y * landmarks.halfHeight * 1.1;
-  const bodyHalfLength = (px - landmarks.nose.x) / 2;
-  skin.push({
-    kind: "path",
-    d: outlineD,
-    clip: outlineD,
-    paint: {
-      type: "radial",
-      center: { x: shadeCx, y: shadeCy },
-      radius: landmarks.halfHeight * 2.6,
-      scale: { x: bodyHalfLength / (landmarks.halfHeight * 1.3), y: 1 },
-      stops: [
-        { offset: 0, color: "rgba(255,255,255,0.14)" },
-        { offset: 0.45, color: "rgba(0,0,0,0)" },
-        { offset: 0.82, color: "rgba(0,0,0,0.32)" },
-        { offset: 1, color: "rgba(0,0,0,0.16)" },
-      ],
+  // --- Form: one overhead light, slightly toward the nose. ---
+  const deepTone = shade(p.back, 0.8);
+  skin.push(
+    // Core shadow under the belly, wrapping up toward the tail.
+    {
+      kind: "path",
+      d: contour(-0.05, 1.08, 0.84, 1.2),
+      blend: "multiply",
+      paint: { type: "solid", color: deepTone, opacity: 0.42 },
+      blur: H * 0.16,
     },
-  });
-  // Rear/belly ambient occlusion — kept (it's what stops the body reading as
-  // a flat decal) but tightened and pushed rearward so it shades the peduncle
-  // rather than washing the whole lower half. A grounding shadow, not a
-  // directional-light cue, so it stays independent of LIGHT_DIR.
-  const shadowTone = darken(p.back, 0.6);
-  skin.push({
-    kind: "path",
-    d: outlineD,
-    blend: "multiply",
-    paint: {
-      type: "radial",
-      center: { x: px * 0.78, y: belly * 0.6 },
-      radius: landmarks.halfHeight * 1.5,
-      scale: { x: 1.5, y: 1 },
-      stops: [
-        { offset: 0, color: rgba(shadowTone, 0.42) },
-        { offset: 0.65, color: rgba(shadowTone, 0.1) },
-        { offset: 1, color: rgba(shadowTone, 0) },
-      ],
+    // The very top edge turns away from the viewer too.
+    {
+      kind: "path",
+      d: contour(-0.05, 1.08, -0.2, 0.05),
+      blend: "multiply",
+      paint: { type: "solid", color: deepTone, opacity: 0.34 },
+      blur: H * 0.09,
     },
-  });
-  // Two-tier specular (Part E): the existing soft bloom, now paired with a
-  // small near-opaque hotspot at its centre — a real specular highlight
-  // reads as a bright core plus a softer surrounding glow, not one uniform
-  // ellipse. Both positioned along LIGHT_DIR from the body centre, so they
-  // agree with the core shadow above about where the light is.
-  //
-  // `SPECULAR_TINT`, not white: the key light has already been filtered by
-  // the water column before it gets here, and a pure-white highlight over
-  // warm skin is the single clearest "plastic toy" cue. Peak is trimmed to
-  // 0.75x for the same reason — the old value blew out the flank.
-  const glossCx = bodyCx + LIGHT_DIR.x * landmarks.halfHeight * 0.75;
-  const glossCy = bodyCy + LIGHT_DIR.y * landmarks.halfHeight * 0.75;
-  const glossPeak = Math.min(0.95, material.gloss * 1.5 + material.bloom * 0.35) * 0.75;
-  skin.push({
-    kind: "path",
-    d: outlineD,
-    blend: "screen",
-    blur: 2.2,
-    clip: outlineD,
-    paint: {
-      type: "radial",
-      center: { x: glossCx, y: glossCy },
-      radius: landmarks.halfHeight * 0.5,
-      scale: { x: 2.2, y: 1 },
-      stops: [
-        { offset: 0, color: tinted(SPECULAR_TINT, glossPeak) },
-        { offset: 0.55, color: tinted(SPECULAR_TINT, glossPeak * 0.35) },
-        { offset: 1, color: tinted(SPECULAR_TINT, 0) },
-      ],
+    // Broad sheen along the shoulder, then a tight wet highlight inside it.
+    {
+      kind: "path",
+      d: contour(0.1, 0.94, 0.12, 0.31, true),
+      blend: "screen",
+      paint: {
+        type: "solid",
+        color: glow(p.mid, 0.7),
+        opacity: Math.min(0.62, 0.3 + material.gloss * 0.55),
+      },
+      blur: H * 0.1,
     },
-  });
-  skin.push({
-    kind: "path",
-    d: outlineD,
-    blend: "screen",
-    blur: 0.6,
-    clip: outlineD,
-    paint: {
-      type: "radial",
-      center: { x: glossCx, y: glossCy },
-      radius: landmarks.halfHeight * 0.16,
-      scale: { x: 1.6, y: 1 },
-      stops: [
-        { offset: 0, color: tinted(SPECULAR_TINT, Math.min(0.98, glossPeak * 1.35)) },
-        { offset: 1, color: tinted(SPECULAR_TINT, 0) },
-      ],
+    {
+      kind: "path",
+      d: contour(0.29, 0.66, 0.155, 0.215, true),
+      blend: "screen",
+      paint: {
+        type: "solid",
+        color: "#ffffff",
+        opacity: Math.min(0.85, 0.42 + material.gloss * 0.8),
+      },
+      blur: 0.9,
     },
-  });
-  // Grounded fins (Part E): a small soft shadow crescent where each
-  // "behind"-layer fin meets the body, so a fin reads as socketed into the
-  // flank rather than pasted flat on top. Complements (doesn't fight) Part
-  // A's peduncle fix: A removes the FALSE hard line at the caudal joint,
-  // this adds a SOFT occlusion cue at the flank fins, which is where such a
-  // cue is physically correct.
-  for (const groundedFin of [
-    fins.dorsal,
-    fins.anal,
-    fins.pelvicNear,
-    fins.pelvicFar,
-    fins.pectoralFar,
-  ]) {
+    // Cool light bounced up from the water onto the belly's edge.
+    {
+      kind: "path",
+      d: contour(0.16, 0.92, 0.92, 0.985, true),
+      blend: "screen",
+      paint: { type: "solid", color: "#a9e6ee", opacity: 0.16 + material.rim * 0.16 },
+      blur: 1.3,
+    },
+  );
+  // Contact shade where fins leave the body.
+  for (const f of [fins.dorsal, fins.anal, fins.pelvicNear]) {
+    const side = f.gradTo.y < f.gradFrom.y ? -1 : 1;
     skin.push({
       kind: "circle",
-      cx: groundedFin.pivot.x,
-      cy: groundedFin.pivot.y,
-      r: landmarks.halfHeight * 0.22,
+      cx: f.gradFrom.x,
+      cy: f.gradFrom.y + side * 5,
+      r: H * 0.2,
       blend: "multiply",
-      blur: landmarks.halfHeight * 0.12,
-      paint: { type: "solid", color: rgba(shadowTone, 0.28) },
+      blur: H * 0.13,
+      paint: { type: "solid", color: deepTone, opacity: 0.22 },
     });
   }
 
-  nodes.push({ kind: "group", children: skin, isolate: true });
-
-  // Gill cover. Position tracks the body via `xAt(U_GILL)`, and the
-  // hand-authored leaf shape scales with `gillScale` so it doesn't look
-  // undersized on a deeper head (balloon).
-  //
-  // AN OPERCULUM IS A MARGIN, NOT A PATCH. This used to fill the whole leaf
-  // with flat `#ffffff` at 0.16 — which on a dark variety is a large
-  // relative lift, so black and goldDust wore an obvious hard-edged pale
-  // slab across the cheek. It was the loudest decal left on the fish. On a
-  // real fish the plate is the same skin as the cheek around it; what you
-  // actually see is its REAR MARGIN — a crease, with the plate lifting just
-  // proud of the flank in front of it.
-  //
-  // So: no flat fill. A gradient that is nothing at the front of the plate
-  // and only lifts as it approaches the margin, plus the crease itself,
-  // which now fades out at both ends instead of terminating in hard caps.
-  const gx = xAt(U_GILL);
-  const gs = gillScale;
-  const marginD = (dx: number) =>
-    `M ${F(gx + dx)} ${F(bp + 7 * gs)} C ${F(gx + dx + 7 * gs)} ${F(bp + 15 * gs)} ` +
-    `${F(gx + dx + 7 * gs)} ${F(6 * gs)} ${F(gx + dx)} ${F(15 * gs)}`;
-  const gillMarginD = marginD(0);
-  /** Vertical fade so the fold has no endpoints — shared by both margin passes. */
-  const marginFade = (color: string, peak: number): Paint => ({
-    type: "linear",
-    from: { x: 0, y: bp + 7 * gs },
-    to: { x: 0, y: 15 * gs },
-    stops: [
-      { offset: 0, color: rgba(color, 0) },
-      { offset: 0.35, color: rgba(color, peak) },
-      { offset: 0.75, color: rgba(color, peak * 0.9) },
-      { offset: 1, color: rgba(color, 0) },
-    ],
-  });
-  const gillPlateD =
-    gillMarginD +
-    ` C ${F(gx - 10 * gs)} ${F(13 * gs)} ${F(gx - 17 * gs)} ${F(4 * gs)} ${F(gx - 18 * gs)} ${F(-4 * gs)} ` +
-    `C ${F(gx - 18 * gs)} ${F(-12 * gs)} ${F(gx - 11 * gs)} ${F(bp + 8 * gs)} ${F(gx)} ${F(bp + 7 * gs)} Z`;
-  nodes.push({
-    kind: "path",
-    d: gillPlateD,
-    clip: outlineD,
-    blend: "screen",
-    blur: 1.2,
-    paint: {
-      type: "linear",
-      from: { x: gx - 18 * gs, y: 0 },
-      to: { x: gx + 5 * gs, y: 0 },
-      stops: [
-        { offset: 0, color: tinted(SPECULAR_TINT, 0) },
-        { offset: 0.6, color: tinted(SPECULAR_TINT, 0.03) },
-        { offset: 1, color: tinted(SPECULAR_TINT, 0.13) },
-      ],
-    },
-  });
-  // The fold itself, as TWO passes: the crease's own shadow, and a light
-  // catch on the plate edge just forward of it.
-  //
-  // Both are needed because neither works alone across the palette. The
-  // crease is drawn in the body's keyline tone, which on `black`
-  // (`coolShadow("#000000")`) is black-on-black and vanishes entirely — the
-  // operculum is one of the strongest features of a real fish head, so
-  // losing it is not an acceptable outcome of removing the old pale slab.
-  // The light catch covers exactly that case, and on pale varieties it is
-  // the crease that carries the read instead. A real fold has a shadow on
-  // one side and a lit edge on the other anyway.
-  nodes.push({
-    kind: "path",
-    d: gillMarginD,
-    stroke: { width: 1.3 },
-    blur: 0.5,
-    clip: outlineD,
-    paint: marginFade(outlineColor, 0.5),
-  });
-  nodes.push({
-    kind: "path",
-    d: marginD(-2 * gs),
-    stroke: { width: 1.5 },
-    blur: 1,
-    blend: "screen",
-    clip: outlineD,
-    paint: marginFade(
-      `#${SPECULAR_TINT.map((c) => c.toString(16).padStart(2, "0")).join("")}`,
-      0.2,
-    ),
-  });
-
-  // Contour — a form edge, NOT an ink outline. The mascot pass had this at
-  // 0.88 alpha / 2.1px / blur 0.15, which was by far the biggest single thing
-  // making the fish read as a sticker: it drew a hard border around an animal
-  // that should just turn away from the light. `BODY_KEYLINE` puts it in the
-  // same weight band the five creature renderers already use (0.6-1.4px), and
-  // `keylineColor` rotates the tone cool instead of mixing toward black, so
-  // the line reads as shaded skin rather than a drawn edge. `multiply` stays
-  // dropped — it made the line's darkness depend on whatever it sat over.
-  //
-  // Strokes `silhouetteStrokeD`, NOT `outlineD` — the body's own outline
-  // still ends in a straight peduncle edge (needed to close the FILL
-  // polygon), but inking that edge draws a hard line straight across the
-  // point where the tail attaches, independent of what the tail does behind
-  // it. `silhouetteStrokeD` walks around the caudal fin's own outer rim
-  // instead, so the ink line — not just the pixels — reads as one
-  // continuous animal. See `anatomy.ts`'s `FishAnatomy.silhouetteStrokeD`.
-  nodes.push({
-    kind: "path",
-    d: silhouetteStrokeD,
-    paint: { type: "solid", color: outlineColor, opacity: BODY_KEYLINE.ALPHA },
-    stroke: { width: BODY_KEYLINE.WIDTH },
-    blur: BODY_KEYLINE.BLUR,
-  });
-  // Rim light (Part E): axis re-derived from LIGHT_DIR instead of the old
-  // fixed nose-belly -> peduncle-back diagonal — `from` sits toward the
-  // LIGHT side (weakest rim, since a rim catches light wrapping around the
-  // silhouette on the side AWAY from the source), `to` toward the shadow
-  // side (strongest). Physically correct rim placement is asymmetric by
-  // construction here, which is what actually sells it as a rim rather than
-  // a second highlight.
-  const rimFrom = {
-    x: bodyCx + LIGHT_DIR.x * bodyHalfLength,
-    y: bodyCy + LIGHT_DIR.y * landmarks.halfHeight,
+  // --- Head. ---
+  // The gill cover's free edge: one curve from nape to throat, a cast shadow
+  // behind it and a lit lip in front.
+  const gillD = (shift: number): string => {
+    const a = at(0.235 + shift, 0.17);
+    const b = at(0.3 + shift, 0.42);
+    const c = at(0.285 + shift, 0.72);
+    const e = at(0.205 + shift, 0.9);
+    return `M ${F(a.x)} ${F(a.y)} C ${F(b.x)} ${F(b.y)} ${F(c.x)} ${F(c.y)} ${F(e.x)} ${F(e.y)}`;
   };
-  const rimTo = {
-    x: bodyCx - LIGHT_DIR.x * bodyHalfLength,
-    y: bodyCy - LIGHT_DIR.y * landmarks.halfHeight,
-  };
-  //
-  // Strokes and clips `silhouetteStrokeD`, NOT `outlineD` — the same
-  // correction the ink keyline above already had, which this node was simply
-  // never switched over to. `outlineD` closes with a straight peduncle
-  // end-cap, so stroking it painted a bright vertical bar straight across
-  // the tail joint; and because `rimTo` sits toward the rear/shadow side,
-  // the gradient is at MAXIMUM strength exactly there. That bar, running up
-  // from the belly line, was the white seam that made the tail look stuck on
-  // as a separate piece. Clipping to `silhouetteStrokeD` (a closed path
-  // enclosing body AND caudal) additionally lets the rim carry on around the
-  // tail's own margin, which is where light wrapping the silhouette would
-  // really go.
+  const cheek = at(0.21, 0.56);
+  skin.push(
+    {
+      kind: "circle",
+      cx: cheek.x,
+      cy: cheek.y,
+      r: H * 0.36,
+      blend: "screen",
+      paint: {
+        type: "radial",
+        center: cheek,
+        radius: H * 0.36,
+        stops: [
+          { offset: 0, color: rgba(glow(p.mid, 0.6), 0.4) },
+          { offset: 1, color: rgba(glow(p.mid, 0.6), 0) },
+        ],
+      },
+    },
+    {
+      kind: "path",
+      d: gillD(0.016),
+      blend: "multiply",
+      paint: { type: "solid", color: deepTone, opacity: 0.55 },
+      stroke: { width: 2.8 },
+      blur: 1.3,
+    },
+    {
+      kind: "path",
+      d: gillD(0),
+      paint: { type: "solid", color: outlineColor, opacity: 0.62 },
+      stroke: { width: 0.9 },
+    },
+    {
+      kind: "path",
+      d: gillD(-0.013),
+      blend: "screen",
+      paint: { type: "solid", color: glow(p.mid, 0.8), opacity: 0.45 },
+      stroke: { width: 1 },
+      blur: 0.4,
+    },
+    // Blush.
+    {
+      kind: "circle",
+      cx: at(0.17, 0.66).x,
+      cy: at(0.17, 0.66).y,
+      r: 4.6,
+      blur: 2,
+      paint: { type: "solid", color: "#ff7a86", opacity: 0.17 },
+    },
+  );
+  nodes.push({ kind: "group", children: skin, isolate: true, clip: outlineD });
+
+  // Ink line. Body and tail are stroked separately so each is outlined in its
+  // own colour — a gold body with black fins needs two inks.
   nodes.push({
     kind: "path",
-    d: silhouetteStrokeD,
-    stroke: { width: 2 },
-    blend: "plusLighter",
-    blur: 0.8,
-    clip: silhouetteStrokeD,
-    paint: {
-      type: "linear",
-      from: rimFrom,
-      to: rimTo,
-      // `RIM_TINT` is cooler than the specular: a rim is light that has
-      // wrapped around the silhouette through MORE water than the highlight.
-      stops: [
-        { offset: 0, color: tinted(RIM_TINT, 0) },
-        { offset: 0.55, color: tinted(RIM_TINT, material.rim * 0.32 * 0.75) },
-        { offset: 1, color: tinted(RIM_TINT, material.rim * 0.75) },
-      ],
-    },
+    d: anatomy.bodyStrokeD,
+    paint: { type: "solid", color: outlineColor, opacity: 0.86 },
+    stroke: { width: 1.25 },
+  });
+  // Rim light just inside the back.
+  nodes.push({
+    kind: "path",
+    d: contour(0.14, 0.97, 0.028, 0.06, true),
+    blend: "screen",
+    paint: { type: "solid", color: glow(p.mid, 0.85), opacity: 0.22 + material.rim * 0.5 },
+    blur: 0.6,
+    clip: outlineD,
   });
   pushStaged(nodes, [
     ...(shimmer?.accents ?? []),
     ...(detailOpacity > 0 ? sparklePrimitives(pigmentGeom, def.rarity.tier, seed) : []),
   ]);
 
-  // Only the near pectoral overlays the flank AFTER the skin — a real
-  // pectoral sits on top, not buried behind it.
-  pushIf(nodes, fin(fins.pectoralNear, "pectoralNear"));
-
-  // Mouth. A molly's is small, terminal and upturned — it sits at the very
-  // tip of the snout, not as a bar across the middle of it.
-  //
-  // This was two parallel hard strokes (a 1.6px `#000` at 0.5 and a 1.3px
-  // `#fff` at 0.28) that read as a dash with a second dash floating above
-  // it, most obvious on the pale varieties. Now: one shorter line that fades
-  // to nothing at its rear end the way a real mouth line does, in the body's
-  // own keyline tone rather than pure black, plus a much subtler lip catch
-  // confined to the front half where the lip actually turns up into the
-  // light.
-  const nx = landmarks.nose.x;
-  const ny = landmarks.nose.y;
-  nodes.push({
-    kind: "path",
-    d: `M ${F(nx + 0.5)} ${F(ny + 3)} C ${F(nx + 2.5)} ${F(ny + 4.4)} ${F(nx + 4.5)} ${F(ny + 5.1)} ${F(nx + 7)} ${F(ny + 5.3)}`,
-    stroke: { width: 1.25 },
-    blur: 0.3,
-    clip: outlineD,
-    paint: {
-      type: "linear",
-      from: { x: nx, y: 0 },
-      to: { x: nx + 7, y: 0 },
-      stops: [
-        { offset: 0, color: rgba(outlineColor, 0.78) },
-        { offset: 0.55, color: rgba(outlineColor, 0.5) },
-        { offset: 1, color: rgba(outlineColor, 0) },
+  // The near pectoral lies on the flank, so it draws over the skin and drops
+  // a shadow on it.
+  if (finAlphaMul.pectoralNear > 0) {
+    nodes.push({
+      kind: "group",
+      clip: outlineD,
+      children: [
+        {
+          kind: "group",
+          transform: { translateX: 1, translateY: 2.2 },
+          children: [
+            {
+              kind: "path",
+              d: fins.pectoralNear.d,
+              paint: { type: "solid", color: deepTone, opacity: 0.3 },
+              blur: 1.6,
+            },
+          ],
+        },
       ],
-    },
-  });
-  nodes.push({
-    kind: "path",
-    d: `M ${F(nx + 1)} ${F(ny + 1.4)} C ${F(nx + 3)} ${F(ny + 2.2)} ${F(nx + 5)} ${F(ny + 2.6)} ${F(nx + 6.5)} ${F(ny + 2.7)}`,
-    stroke: { width: 1 },
-    blur: 0.5,
-    blend: "screen",
-    clip: outlineD,
-    paint: {
-      type: "linear",
-      from: { x: nx, y: 0 },
-      to: { x: nx + 6.5, y: 0 },
-      stops: [
-        { offset: 0, color: tinted(SPECULAR_TINT, 0.22) },
-        { offset: 1, color: tinted(SPECULAR_TINT, 0) },
-      ],
-    },
-  });
+    });
+  }
+  pushIf(nodes, fin("pectoralNear"));
 
-  // The pink cheek blush that used to sit at `U_BLUSH` is gone. It had
-  // already been "dialled down" once on the grounds that cute comes from
-  // proportion rather than a decal — and it was the one element on the fish
-  // with no physical referent at all, so the naturalism pass removed it
-  // rather than dialling it down a third time.
+  // Mouth: small, upturned, with a lit lower lip.
+  const lip = at(0, 0.4);
+  const corner = at(0.062, 0.53);
+  const mouthD = (dy: number) =>
+    `M ${F(lip.x - 3.4)} ${F(lip.y + dy)} Q ${F(lip.x + 1.5)} ${F(lip.y + 2.4 + dy)} ${F(corner.x)} ${F(corner.y + dy)}`;
+  nodes.push(
+    {
+      kind: "path",
+      d: mouthD(1.3),
+      blend: "screen",
+      paint: { type: "solid", color: glow(p.mid, 0.7), opacity: 0.5 },
+      stroke: { width: 1.1 },
+      blur: 0.3,
+      clip: outlineD,
+    },
+    {
+      kind: "path",
+      d: mouthD(0),
+      paint: { type: "solid", color: shade(outlineColor, 0.4), opacity: 0.85 },
+      stroke: { width: 1 },
+      clip: outlineD,
+    },
+    {
+      kind: "circle",
+      cx: at(0.05, 0.2).x,
+      cy: at(0.05, 0.2).y,
+      r: 0.6,
+      paint: { type: "solid", color: outlineColor, opacity: 0.6 },
+    },
+  );
 
-  // Eye — the mascot pass's scaled-up sclera/ring/pupil/catchlight structure
-  // is kept intact; `eyes.ts` adds the iris it was missing (the thing that
-  // most made it read as a painted dot) and turns the single hardcoded eye
-  // into a set of styles picked per individual from `seed`. Position still
-  // comes from the head's own `u`-fraction landmarks; the RADIUS stays an
-  // authored constant, not a body-derived one — see `eyes.ts`'s header.
+  // Eye. Position tracks the head; radius is authored — see `eyes.ts`.
   nodes.push(
     ...eyeNodes(eyeStyle ?? eyeStyleFor(def.id, seed), {
-      center: { x: xAt(U_EYE), y: topAt(U_EYE) * 0.42 },
+      center: at(0.135, 0.36),
       r: EYE_RADIUS,
       outlineColor,
       irisColor: p.fin,
+      skinColor: p.back,
     }),
   );
 
@@ -868,7 +697,8 @@ const EGG_RX = 17;
 const EGG_RY = 21;
 
 /** Standard 4-cubic circle-to-ellipse Bezier approximation. */
-function ellipsePathD(cx: number, cy: number, rx: number, ry: number): string {
+function ellipsePathD(cx: number, cy: number, rx: number, ry: number, digits = 1): string {
+  const F = (n: number) => n.toFixed(digits);
   const k = 0.5522847498;
   const ox = rx * k;
   const oy = ry * k;

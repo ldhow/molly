@@ -45,7 +45,7 @@ export function unlockHint(rule: UnlockRule): string {
     case "streakDays":
       return `Reach a ${rule.days}-day focus streak`;
     case "streakOrGrant":
-      return `Reach a ${rule.days}-day focus streak — or a special event`;
+      return `Reach a ${rule.days}-day focus streak`;
   }
 }
 

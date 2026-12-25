@@ -1,19 +1,34 @@
 import { FlatList, StyleSheet, Text, View } from "react-native";
 
+import type { SessionOutcome } from "@/db/schema";
+import { AdBanner } from "@/shared/ads/ad-banner";
+import { CreatureThumb } from "@/shared/components/creature-thumb";
 import { EmptyState } from "@/shared/components/empty-state";
+import { GoalMeter } from "@/shared/components/goal-meter";
 import { ScreenContainer } from "@/shared/components/screen-container";
-import { palette, radius, spacing } from "@/shared/constants/theme";
-import { getSpeciesDef } from "@/shared/creature/catalog";
-import { resolveCreature } from "@/shared/creature/resolve";
-import { getColorDef } from "@/shared/fish/catalog";
-import { formatMinutes } from "@/shared/lib/dates";
+import { ScreenHeader } from "@/shared/components/screen-header";
+import { fonts, palette, radius, spacing } from "@/shared/constants/theme";
+import { creatureName } from "@/shared/creature/resolve";
+import { useNow } from "@/shared/hooks/use-now";
+import { formatDay, formatMinutes } from "@/shared/lib/dates";
+import { usePreferencesStore } from "@/shared/store/preferences-store";
 
 import { useStats } from "../api/use-stats";
 import { StatCard } from "../components/stat-card";
 import { WeekBars } from "../components/week-bars";
 
+const OUTCOME_LABEL: Record<SessionOutcome, string> = {
+  completed: "Grown",
+  failed: "Lost",
+  abandoned: "Ended early",
+};
+
+const days = (n: number) => `${n} ${n === 1 ? "day" : "days"}`;
+
 export function StatsScreen() {
   const { stats, rows } = useStats();
+  const goal = usePreferencesStore((s) => s.dailyGoalMinutes);
+  const now = useNow(60_000);
 
   return (
     <ScreenContainer>
@@ -23,97 +38,77 @@ export function StatsScreen() {
         showsVerticalScrollIndicator={false}
         ListHeaderComponent={
           <View style={styles.header}>
-            <Text style={styles.title}>Stats</Text>
+            <ScreenHeader title="Your focus" />
+            <GoalMeter minutes={stats.todayMinutes} goal={goal} />
+            <WeekBars days={stats.last7} totalMinutes={stats.weekMinutes} />
             <View style={styles.cardRow}>
-              <StatCard label="Today" value={formatMinutes(stats.todayMinutes)} accent />
-              <StatCard label="This week" value={formatMinutes(stats.weekMinutes)} />
+              <StatCard label="Current streak" value={days(stats.currentStreak)} icon="flame" />
+              <StatCard label="Best streak" value={days(stats.bestStreak)} />
             </View>
             <View style={styles.cardRow}>
-              <StatCard label="Current streak" value={`${stats.currentStreak}d 🔥`} />
-              <StatCard label="Best streak" value={`${stats.bestStreak}d`} />
+              <StatCard label="All-time focus" value={formatMinutes(stats.totalCompletedMinutes)} />
+              <StatCard label="Sessions" value={String(stats.totalSessions)} />
             </View>
-            <WeekBars days={stats.last7} />
             <Text style={styles.sectionTitle}>History</Text>
           </View>
         }
         ListEmptyComponent={
           <EmptyState
-            emoji="📈"
+            icon="stats"
             title="No sessions yet"
-            caption="Finish your first focus session and it will show up here."
+            caption="Each focus session you finish shows up here."
           />
         }
-        renderItem={({ item }) => {
-          const resolved = resolveCreature(item);
-          const name =
-            resolved.speciesId === "molly"
-              ? getColorDef(resolved.traits.color).name
-              : (getSpeciesDef(resolved.speciesId).variants.find((v) => v.id === resolved.variant)
-                  ?.name ?? getSpeciesDef(resolved.speciesId).name);
-          const icon =
-            item.outcome === "failed"
-              ? "💀"
-              : item.outcome === "abandoned"
-                ? "🏳️"
-                : getSpeciesDef(resolved.speciesId).emoji;
-          return (
-            <View style={styles.historyRow}>
-              <Text style={styles.historyIcon}>{icon}</Text>
-              <View style={styles.historyBody}>
-                <Text style={styles.historyName}>{name}</Text>
-                <Text style={styles.historyMeta}>
-                  {item.localDate} · {formatMinutes(item.plannedMinutes)}
-                </Text>
-              </View>
-              <Text
-                style={[
-                  styles.historyOutcome,
-                  item.outcome === "completed" ? styles.outcomeOk : styles.outcomeBad,
-                ]}
-              >
-                {item.outcome}
+        renderItem={({ item }) => (
+          <View style={styles.row} accessible>
+            <CreatureThumb row={item} width={64} height={40} />
+            <View style={styles.rowBody}>
+              <Text style={styles.rowName}>{creatureName(item)}</Text>
+              <Text style={styles.rowMeta}>
+                {formatDay(item.localDate, now)}, {formatMinutes(item.plannedMinutes)}
               </Text>
             </View>
-          );
-        }}
-        contentContainerStyle={styles.listContent}
+            <Text
+              style={[
+                styles.outcome,
+                { color: item.outcome === "completed" ? palette.success : palette.danger },
+              ]}
+            >
+              {OUTCOME_LABEL[item.outcome]}
+            </Text>
+          </View>
+        )}
+        contentContainerStyle={styles.list}
       />
+      <AdBanner />
     </ScreenContainer>
   );
 }
 
 const styles = StyleSheet.create({
   header: { gap: spacing.md, paddingBottom: spacing.sm },
-  title: {
-    color: palette.text,
-    fontSize: 28,
-    fontWeight: "700",
-    marginTop: spacing.sm,
-  },
-  cardRow: { flexDirection: "row", gap: spacing.md },
+  cardRow: { flexDirection: "row", gap: spacing.sm + 4 },
   sectionTitle: {
-    color: palette.textDim,
-    fontSize: 13,
-    fontWeight: "600",
+    color: palette.text,
+    fontFamily: fonts.display,
+    fontSize: 20,
+    lineHeight: 28,
     marginTop: spacing.sm,
   },
-  listContent: { paddingBottom: spacing.xl },
-  historyRow: {
+  list: { paddingBottom: spacing.lg, flexGrow: 1 },
+  row: {
     flexDirection: "row",
     alignItems: "center",
-    gap: spacing.md,
+    gap: spacing.sm + 4,
     backgroundColor: palette.surface,
-    borderRadius: radius.sm,
-    borderWidth: 1,
-    borderColor: palette.border,
-    padding: spacing.md,
+    borderRadius: radius.md,
+    borderCurve: "continuous",
+    paddingHorizontal: spacing.sm + 4,
+    paddingVertical: spacing.sm,
     marginBottom: spacing.sm,
   },
-  historyIcon: { fontSize: 20 },
-  historyBody: { flex: 1, gap: 2 },
-  historyName: { color: palette.text, fontSize: 15, fontWeight: "600" },
-  historyMeta: { color: palette.textFaint, fontSize: 12 },
-  historyOutcome: { fontSize: 12, fontWeight: "600" },
-  outcomeOk: { color: palette.success },
-  outcomeBad: { color: palette.danger },
+  rowBody: { flex: 1 },
+  rowName: { color: palette.text, fontSize: 16, fontWeight: "600" },
+  rowMeta: { color: palette.textDim, fontSize: 14 },
+  outcome: { fontSize: 14, fontWeight: "600" },
 });

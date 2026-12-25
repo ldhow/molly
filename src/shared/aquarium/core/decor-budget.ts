@@ -11,7 +11,7 @@
 // fit in the budget re-bakes evicted pieces every frame. That reads as a
 // permanently low frame rate with no visual artifact to bisect from.
 
-export const DECOR_BUDGET_BYTES = 12 * 1024 * 1024;
+export const DECOR_BUDGET_BYTES = 40 * 1024 * 1024;
 export const DECOR_PAD = 6;
 
 /**
@@ -38,9 +38,9 @@ export const DECOR_DPR_BY_LAYER: Record<
   "far" | "back" | "backMid" | "mid" | "frontMid" | "front" | "frontMost",
   number
 > = {
-  far: 1.4,
-  back: 1.5,
-  backMid: 1.75,
+  far: 1.25,
+  back: 2,
+  backMid: 2,
   mid: 2,
   frontMid: 2,
   front: 2,

@@ -1,17 +1,19 @@
 import { StyleSheet, Text, View } from "react-native";
 
-import { palette, spacing } from "@/shared/constants/theme";
+import { fonts, palette, spacing } from "@/shared/constants/theme";
+
+import { Icon, type IconName } from "./icon";
 
 type Props = {
-  emoji: string;
+  icon: IconName;
   title: string;
   caption?: string;
 };
 
-export function EmptyState({ emoji, title, caption }: Props) {
+export function EmptyState({ icon, title, caption }: Props) {
   return (
     <View style={styles.root}>
-      <Text style={styles.emoji}>{emoji}</Text>
+      <Icon name={icon} size={40} color={palette.aqua} />
       <Text style={styles.title}>{title}</Text>
       {caption ? <Text style={styles.caption}>{caption}</Text> : null}
     </View>
@@ -26,17 +28,12 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
     padding: spacing.xl,
   },
-  emoji: { fontSize: 44 },
   title: {
     color: palette.text,
-    fontSize: 18,
-    fontWeight: "600",
+    fontFamily: fonts.display,
+    fontSize: 20,
+    lineHeight: 28,
     textAlign: "center",
   },
-  caption: {
-    color: palette.textDim,
-    fontSize: 14,
-    textAlign: "center",
-    lineHeight: 20,
-  },
+  caption: { color: palette.textDim, fontSize: 15, textAlign: "center", lineHeight: 21 },
 });

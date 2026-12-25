@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-Molly — a Forest-style focus app themed as an aquarium. A focus session grows a molly fish; completing it adds a live fish to your tank, leaving the app mid-session (past a 10s grace period) kills it and the dead fish stays in the tank. Expo SDK 57 (React Native 0.86, React 19), iOS + Android.
+Molly — a Forest-style focus app themed as an aquarium. A focus session grows a molly fish; completing it adds a live fish to your tank, switching to another app mid-session (past a 20s grace period) kills it; locking the phone does not and the dead fish stays in the tank. Expo SDK 57 (React Native 0.86, React 19), iOS + Android.
 
 **Business/product context lives in [src/docs/](src/docs/) — read it before working.** [src/docs/PLAN.md](src/docs/PLAN.md) is the authoritative design doc: data model, session state machine, Skia scene, unlock rules, phased plan, and a manual verification checklist. Read it before changing session, tank, or unlock behavior.
 
@@ -20,6 +20,10 @@ yarn aquarium:preview      # regenerate src/docs/aquarium-preview.html — the f
 yarn aquarium:design       # local server + browser UI to live-tune the 2D V2 scene
 yarn verify:aquarium       # headless 2D V2 checks — anatomy invariants, bakes, spine-warp, scene composition
 yarn tank:design           # local server + live 3D scene to tune the whole 3D tank (writes tank-design.ts)
+yarn verify:session        # when a fish lives or dies: lock vs. leaving, grace, cold start
+yarn verify:economy        # coin ledger ids and ad-frequency rules
+yarn generate:brand        # app icon, splash and UI icon set, drawn from code
+yarn build:privacy         # store/privacy-policy.html from the in-app text
 yarn verify:3d             # headless 3D checks — geometry, patterns, bake budget, drift fingerprints
 npm run verify             # typecheck + lint + format:check
 ```
@@ -48,9 +52,9 @@ There is no static `app.json` — [app.config.ts](app.config.ts) computes the co
 
 [src/app/_layout.tsx](src/app/_layout.tsx) is the composition root: it gates rendering on `useMigrations`, provides the React Query client, installs the notification handler, and mounts `useSessionController` once.
 
-### One table is the source of truth
+### The database is a set of ledgers
 
-`sessions` ([src/db/schema.ts](src/db/schema.ts)) is the only table. Tank contents, stats, streaks, and variant unlocks are all **derived** from session rows via pure functions — there are no denormalized counters and nothing else is persisted. `useSessions` ([src/shared/hooks/useSessions.ts](src/shared/hooks/useSessions.ts)) owns the single `['sessions']` query key; every feature hook (`useOwnedFish`, `useStats`, `useUnlocks`) builds on it. Ending a session inserts one row and invalidates that key, which is what makes every screen update at once.
+`sessions` ([src/db/schema.ts](src/db/schema.ts)) is the source of truth for focus: tank contents, stats, streaks, and variant unlocks are all **derived** from its rows via pure functions. `decor_items` records decor bought, placed and resold; `coin_grants` records coins earned by finishing a session or watching an ad. The coin balance is a sum over all three ([coins.ts](src/shared/economy/coins.ts)). There are no denormalized counters: never add one. A grant's `id` names what earned it (`focus:<sessionId>`), so paying twice is impossible. Preferences (goal, onboarding, ad timing) live in [preferences-store.ts](src/shared/store/preferences-store.ts), never progress. `useSessions` ([src/shared/hooks/useSessions.ts](src/shared/hooks/useSessions.ts)) owns the single `['sessions']` query key; every feature hook (`useOwnedFish`, `useStats`, `useUnlocks`) builds on it. Ending a session inserts one row and invalidates that key, which is what makes every screen update at once.
 
 `localDate` (YYYY-MM-DD) is computed in JS at insert time so stats grouping can't drift by a day across UTC boundaries — never derive the day from `endedAt` at read time.
 
@@ -62,7 +66,9 @@ Three pieces, deliberately separated:
 
 - [features/session/utils/machine.ts](src/features/session/utils/machine.ts) — **pure** functions of `(session, now)`. Every life/death decision is timestamp arithmetic; nothing depends on a timer having fired, because JS timers are throttled or suspended in the background.
 - [features/session/store/session-store.ts](src/features/session/store/session-store.ts) — Zustand, holding the active-session snapshot. It persists via a **synchronous** `expo-sqlite/kv-store` adapter specifically so cold-start judgment can't race async rehydration. Only `active` is persisted (`partialize`); `result` and `graceRecovered` are in-memory.
-- [features/session/hooks/useSessionController.ts](src/features/session/hooks/useSessionController.ts) — the glue, mounted once from the root layout. Cold-start judgment of an orphaned snapshot, `AppState` transitions (iOS `inactive` is treated as backgrounded; the grace period absorbs flickers), and a 500ms derived-completion watcher.
+- [features/session/hooks/useSessionController.ts](src/features/session/hooks/useSessionController.ts) — the glue, mounted once from the root layout. Cold-start judgment of an orphaned snapshot, `AppState` transitions (only `background` counts as leaving; iOS `inactive` is a shade or a prompt), screen-lock events, and a 500ms derived-completion watcher that is off while away.
+
+**Locking is not leaving.** The local native module [modules/screen-lock](modules/screen-lock) reports when the phone locks; `wasLocked` in `machine.ts` decides whether that lock explains the absence. iOS has no lock event, only the data-protection notification ~10s after locking (and never without a passcode), which is why `GRACE_MS` is 20s and the "gasping" notification waits 13s. Don't shorten either, and don't drop `USE_EXACT_ALARM` from `app.config.ts`: without it Android delivers the warning after the fish is dead. Ask for permissions _before_ a session starts: on Android a permission prompt backgrounds the app.
 
 All terminal paths funnel through `useSettleSession` ([src/features/session/hooks/useSettleSession.ts](src/features/session/hooks/useSettleSession.ts)) — it is idempotent by design (later callers see `active === null` and no-op), so multiple watchers racing to end the same session is safe. Add new session outcomes there, not in the controller.
 
@@ -72,11 +78,13 @@ When changing session logic, put the decision in `machine.ts` as a pure function
 
 [aquarium-canvas.tsx](src/shared/aquarium/render/aquarium-canvas.tsx) composes water, sand, planted decor, and fish/creatures; the same canvas renders the tank (many individuals) and the in-session view (one centered growing fish) via the `mode` prop. Animation uses Skia `useClock()`-driven Reanimated `SharedValue`s passed straight into Skia props — use Skia's `interpolateColors`, not Reanimated's `interpolateColor`.
 
-Rendering is capped at `TANK_CAPACITY` (25, [tank-membership.ts](src/shared/lib/tank-membership.ts)). Which fish occupy those 25 slots is explicit, not just "newest": `sessions.inTank` (0/1) marks tank membership, and fish beyond capacity live in the **Holding Tank** ([holding-tank](src/features/holding-tank) feature, `/holding-tank` route) — a screen where the user swaps fish in and out. A dead fish's corpse also disappears from view (though its `inTank` flag and row are untouched) 24h after `endedAt` (`DEAD_FISH_TTL_MS`), which is what lets a slot free itself for the next completed session to auto-join without any write.
+Rendering is capped at `TANK_CAPACITY` (12, [tank-membership.ts](src/shared/lib/tank-membership.ts)). Which fish occupy those slots is explicit, not just "newest": `sessions.inTank` (0/1) marks tank membership, and fish beyond capacity live in the **Holding Tank** ([holding-tank](src/features/holding-tank) feature, `/holding-tank` route) — a screen where the user swaps fish in and out. A dead fish's corpse also disappears from view (though its `inTank` flag and row are untouched) 24h after `endedAt` (`DEAD_FISH_TTL_MS`), which is what lets a slot free itself for the next completed session to auto-join without any write.
 
 ### How a fish is drawn — read this before touching fish art
 
-[src/shared/aquarium/](src/shared/aquarium/) is the 2D renderer — self-contained (see its [README.md](src/shared/aquarium/README.md) for the full import allowlist) and Skia-only, no separate SVG/declarative backends to keep in sync. A trait combination goes through anatomy (`fish/anatomy.ts`, `fish/fins.ts`) → pigment (`fish/pigment.ts`, `fish/pattern-defs.ts`) → a bake (`fish/bake-fish.ts` through `core/bake.ts`) that produces one texture per fish, animated with a spine-warp shader (`core/sksl/warp.ts`) while swimming. That same shader also **re-lights** the baked pixels per-frame against a procedural body normal map (`fish/normal-map.ts`, cached by `render/normal-cache.ts`), so the highlight tracks the body as it bends and shifts as the fish turns — the two things a baked-in highlight cannot do. Gains live in `core/shading.ts`'s `DYNAMIC_RELIGHT`, and at zero gain the shader is byte-identical to the pre-relight one (asserted in `verify:aquarium`), so the pass is safe to switch off. The axolotl shares that pass — it is the only creature that spine-warps, and the only one authored with the same profile curves; the other four render through a plain `<Image>` with no shader and have no volume model. Note the warp effect is **shared** between `fish-layer.tsx` and `creature-layer.tsx` and binds uniforms/children **positionally**, so adding either breaks the other silently; `verify:aquarium` asserts the uniform count, name order, float count and per-call-site child arity. Non-molly species (otter/turtle/shrimp/axolotl/snail) follow the same shape under `creatures/<species>/`, dispatched through `creatures/bake-creature.ts`.
+[src/shared/aquarium/](src/shared/aquarium/) is the 2D renderer — self-contained (see its [README.md](src/shared/aquarium/README.md) for the full import allowlist) and Skia-only, no separate SVG/declarative backends to keep in sync. A trait combination goes through anatomy (`fish/anatomy.ts`, `fish/fins.ts`) → pigment (`fish/pigment.ts`, `fish/pattern-defs.ts`) → a bake (`fish/bake-fish.ts` through `core/bake.ts`) that produces one texture per fish, animated with a spine-warp shader (`core/sksl/warp.ts`) while swimming. The warp effect is **shared** between `fish-layer.tsx` and `creature-layer.tsx` and binds uniforms/children **positionally**, so adding either breaks the other silently; `verify:aquarium` asserts the uniform count, name order, float count and per-call-site child arity. Non-molly species (otter/turtle/shrimp/axolotl/snail) follow the same shape under `creatures/<species>/`, dispatched through `creatures/bake-creature.ts`.
+
+Otter, turtle and axolotl are marked `unreleased` in [catalog.ts](src/shared/creature/catalog.ts): their art isn't store quality yet, so they can't be unlocked or picked. Existing rows still render.
 
 The **snail is the exception to all of this**: `locomotion: "crawl"` means it never swims. It is bound to a surface (substrate, glass, decor stems) by [sim/crawl.ts](src/shared/aquarium/sim/crawl.ts) — a track plus a 1-D position, not a steered particle — and its art is authored with the sole at local `y = 0` so placement is `translate(contact) + rotate(surface tangent)`. It also bakes in two parts so the eye stalks can sway. Read the "The snail doesn't swim" section of [src/docs/aquarium-guide.md](src/docs/aquarium-guide.md) before touching any of it.
 
@@ -86,8 +94,14 @@ Read [src/docs/aquarium-guide.md](src/docs/aquarium-guide.md) before changing an
 
 Fish are **generated, not authored**: ~480 trait combinations, so there is no sprite sheet. One baked texture per individual (not three, unlike the old renderer this replaced), byte-budgeted LRU-cached per art kind (`render/fish-cache.ts`, `render/creature-cache.ts`, `render/decor-cache.ts`). Dead fish/creatures are the same drawing with a grayscale `ColorMatrix` (`render/dead-fish.ts`'s `DEAD_GRAYSCALE_MATRIX`/`DEAD_OPACITY`), flipped, resting on the sand — there is no separate dead artwork.
 
-### The 3D tank
+### The 3D tank (tools only)
 
-There is a **second, opt-in renderer**: real three.js geometry behind a persisted 2D V2/3D toggle on the Tank screen ([render-mode-store.ts](src/shared/store/render-mode-store.ts), switched by [tank-view.tsx](src/shared/components/tank/tank-view.tsx)). It is molly-only and it is not a port of the 2D art — the mesh is authored separately — but it shares molly's **pigment** with the 2D tree via [src/shared/fish/render-spec.ts](src/shared/fish/render-spec.ts): the fish trait IR that art now targets only for this purpose (the old 2D renderer that also read it is gone). `raster.ts` rasterizes `render-spec.ts`'s `buildFishSpec(...).skinAlbedo` into a texture the 3D body wears (via `skin-map.ts`), so a colour or pattern edit in `render-spec.ts` lands in the 3D tank. Lighting is deliberately _excluded_ from that texture; 3D lights it for real.
+A three.js renderer lives in `src/shared/components/tank/` beside `tank-view.tsx`, but **the app doesn't ship it**: nothing the app imports reaches it, and `expo-gl` is excluded from autolinking in `package.json`. It still runs in the browser tools (`yarn tank:design`) and `yarn verify:3d`. To bring it back, read [src/docs/tank-3d-guide.md](src/docs/tank-3d-guide.md), remove the exclusion, and branch in `tank-view.tsx`. It shares molly's pigment with [render-spec.ts](src/shared/fish/render-spec.ts).
 
-Every tunable value in the 3D scene lives in one place, [tank-design.ts](src/shared/components/tank/tank-design.ts), which the app, the browser preview and the editor all read — that shared module is what stops the preview drifting from the device. **Read [src/docs/tank-3d-guide.md](src/docs/tank-3d-guide.md) before changing anything 3D**, and use `yarn tank:design` rather than editing constants by hand. `expo-gl` is a native module, so 3D changes need a real `eas build` before an `eas update` can carry them.
+### Ads
+
+Everything that touches the AdMob SDK is in [src/shared/ads/](src/shared/ads/), with `.web` stubs. `startAds()` runs from the home screen, never over a session: consent, then Apple's tracking prompt, then the SDK. When an interstitial may show is a pure rule in `rules.ts`: only after a _finished_ session, never in the first three, at most every 45 minutes. **No ad may appear during a session or after a fish dies.** Ad ids come from EAS environment variables ([store/release-checklist.md](store/release-checklist.md)); a production build without them has ads off, and every other build uses Google's test ads.
+
+### UI
+
+Tokens are in [theme.ts](src/shared/constants/theme.ts): amber means "do this" or "coins" and nothing else. `fonts.*` (Baloo 2) is for titles, numbers and buttons; body text uses the system face. Icons come from `<Icon>`, drawn by `scripts/generate-brand-assets.ts`: no emoji in the UI. Nothing smaller than 12pt, nothing tappable under 44pt.

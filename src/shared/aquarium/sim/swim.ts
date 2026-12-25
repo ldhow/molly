@@ -31,6 +31,13 @@
 import { SWIM_SPEED } from "@/shared/constants/tank";
 import { wrapToPi, type SwimMode } from "@/shared/lib/swim-model";
 
+/** The part of a tank scene swimmers use when it isn't all of it, in scene pixels. `top` may be negative: open water above the scene. */
+export interface RoamArea {
+  left: number;
+  right: number;
+  top: number;
+}
+
 export interface V2WanderBox {
   minX: number;
   maxX: number;
@@ -57,6 +64,12 @@ export interface V2SwimState {
   modeLeft: number;
   beatPhase: number;
   speedNorm: number;
+  /**
+   * How hard the tail is working, 0..1. High while speeding up, near zero
+   * while coasting down: fish swim in kicks and glides, and a tail that beats
+   * equally hard through both is what makes a swim cycle look mechanical.
+   */
+  effort: number;
   /**
    * Seconds this individual has been simulated. Every fish steps on the same
    * frame callback with the same `dt`, so this converges to the same value
@@ -113,6 +126,7 @@ const DECEL_TAU = 1.4;
 const PITCH_TAU = 0.35;
 const ROLL_TAU = 0.3;
 const TURN_RATE_TAU = 0.25;
+const EFFORT_TAU = 0.4;
 const Y_TAU = 1.1;
 const WALL_MARGIN_X = 60;
 const WALL_MARGIN_Z = 30;
@@ -416,6 +430,7 @@ export function initV2SwimState(box: V2WanderBox, seed: number): V2SwimState {
     modeLeft: 0,
     beatPhase: seed * Math.PI * 2,
     speedNorm: 0,
+    effort: 0,
     // Deliberately NOT seed-offset: the whole point of the shared current is
     // that every fish is at the same point in the swell at the same instant.
     elapsed: 0,
@@ -529,6 +544,13 @@ export function stepV2Swim(
     TURN_SPEED_PENALTY_MAX;
   const target = targetSpeed(s.mode, base, s.beatPhase, seedPhase) * (1 - turnPenalty);
   const tau = target > s.speed ? ACCEL_TAU : DECEL_TAU;
+  // Half cruising effort, half "am I trying to go faster" — plus a push for turns.
+  const effortTarget = clamp(
+    0.5 * (target / base) + 1.6 * ((target - s.speed) / base) + 0.12 * Math.abs(s.turnRate),
+    0,
+    1,
+  );
+  s.effort = approach(s.effort, effortTarget, dt, EFFORT_TAU);
   s.speed = approach(s.speed, target, dt, tau);
 
   const vx = Math.cos(s.yaw) * s.speed;

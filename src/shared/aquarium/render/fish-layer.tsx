@@ -40,33 +40,30 @@ import { sandHeightFor } from "@/shared/constants/tank";
 import type { FishTraits, LifeStage } from "@/shared/fish/types";
 
 import type { BakedArt } from "../core/bake";
-import {
-  getWarpEffect,
-  RELIGHT_OFF_UNIFORMS,
-  RELIGHT_STATIC_UNIFORMS,
-  relightYaw,
-} from "../core/sksl/warp";
+import { getWarpEffect } from "../core/sksl/warp";
 import { buildFishAnatomy } from "../fish/anatomy";
 import { densityAwareDpr } from "../fish/bake-fish";
 import { finPivotsFor } from "../fish/fin-secondary";
 import {
   CAUDAL_FIN_AMP_MAX,
   CAUDAL_LAG_RAD,
+  FIN_FLUTTER_MAX,
+  FLUTTER_K,
   PEC_FIN_AMP_MAX,
   PEC_PHASE_OFFSET,
   SPINE_AMP_MAX,
   SPINE_AMP_MIN,
   SPINE_K,
   SPINE_PAD,
+  TAIL_SQUASH_MAX,
   type FinPivot,
 } from "../fish/spine";
 import type { SceneLayer } from "../scene/types";
 import { biasedDepthRange, personalityFor } from "../sim/personality";
 import { Z_MAX } from "../sim/swim";
-import { useV2Swim, type V2WanderBox } from "../sim/use-v2-swim";
+import { useV2Swim, type RoamArea, type V2WanderBox } from "../sim/use-v2-swim";
 import { DEAD_GRAYSCALE_MATRIX, DEAD_OPACITY } from "./dead-fish";
 import { getCachedFish } from "./fish-cache";
-import { getCachedNormalMap } from "./normal-cache";
 
 function lerp(a: number, b: number, t: number): number {
   "worklet"; // called from inside WarpedBody's useDerivedValue (UI thread), not
@@ -82,6 +79,8 @@ export interface FishLayerProps {
   stage: LifeStage;
   status: "alive" | "dead";
   bounds: { width: number; height: number };
+  /** Where swimmers may go when that isn't all of `bounds`, tank mode only. See `roamFor` in aquarium-canvas.tsx. */
+  roam?: RoamArea;
   /** Final render scale (life stage x any session growth), BEFORE `AQUARIUM_FISH_SCALE`. */
   scale: number;
   /** Stable per-fish value in [0,1). */
@@ -93,7 +92,7 @@ export interface FishLayerProps {
   band?: SceneLayer;
   /**
    * Apply the tank-mode `AQUARIUM_FISH_SCALE` shrink even in `mode="center"`
-   * — the session screen's growing fish wants the wander box/framing of
+   * — for a growing fish that wants the wander box/framing of
    * "center" (stays clear of the clock/button UI) but the same on-screen
    * proportions a tank-mode fish of the same `scale` would have, not the
    * unshrunk "hero" size a result-sheet reveal wants. No effect in
@@ -110,26 +109,18 @@ export interface FishLayerProps {
  * a wider scene — see `shrinkToTankScale` above for the opt-in exception.
  * Never touch the shared `TANK_FISH_SCALE` constant — the legacy 2D renderer
  * still uses it.
- */
-const AQUARIUM_FISH_SCALE = 0.4;
-
-/**
- * Upper bound on `scale × AQUARIUM_FISH_SCALE` (or unscaled in center mode) —
- * feeds bake DPR so the largest fish stays crisp without over-baking the
- * common case.
  *
- * DELIBERATELY NOT derived from `AQUARIUM_FISH_SCALE`. It used to be
- * `1.2 * AQUARIUM_FISH_SCALE`, which meant shrinking the fish also LOWERED
- * its bake resolution — the two losses compound, and the eye and fin rays are
- * the first things to go. Iris brightness, fin-membrane alpha and fin-ray
- * spacing were all tuned against the old 0.6 (`fish/eyes.ts`,
- * `core/shading.ts`, and the art-direction section of
- * `src/docs/aquarium-guide.md`), so at 0.4 the texture is deliberately kept
- * oversampled relative to its on-screen size to hold that detail together.
- * Pinned at the 0.48 equivalent: DPR ~1.99 on a 3x screen, versus ~1.66 if it
- * tracked the shrink.
+ * Dropped 0.6 -> 0.46 for the pond look: scale is relative, so the cheapest
+ * way to make the scene read as a large body of water is to make its
+ * inhabitants small against it. Paired with the deliberately oversized
+ * background mass in `themes/nature-scape.ts` — change one without the other
+ * and the scene just looks mis-scaled rather than roomy. Keep this in step
+ * with `creature-layer.tsx`'s `AQUARIUM_CREATURE_SCALE`.
  */
-const MAX_RENDER_SCALE_TANK = 1.2 * 0.48;
+const AQUARIUM_FISH_SCALE = 0.46;
+
+/** Upper bound on `scale × AQUARIUM_FISH_SCALE` (or unscaled in center mode) — feeds bake DPR so the largest fish stays crisp without over-baking the common case. */
+const MAX_RENDER_SCALE_TANK = 1.2 * AQUARIUM_FISH_SCALE;
 const MAX_RENDER_SCALE_CENTER = 1.2;
 
 /**
@@ -179,36 +170,42 @@ const ARC_GAIN_PX_PER_RAD = 30;
  */
 const TURN_BEND_GAIN_PX_PER_RAD = 8;
 
+/** Peak brightness swing of the sheen that travels down the flank with each stroke. */
+const SHEEN_MAX = 0.14;
+
+/** Body-edge and tail landmarks the membrane ripple needs — see `spine.ts`'s `MembraneParams`. */
+interface MembraneFrame {
+  tailX: number;
+  tailLen: number;
+  topEdge: number;
+  bottomEdge: number;
+}
+
 interface WarpedBodyProps {
   baked: BakedArt;
-  /**
-   * The body's normal field (`fish/normal-map.ts`), for the shader's relight
-   * pass. Null when Skia refused the allocation — the shader then runs with
-   * every relight gain at zero, which makes the second child shader's
-   * contents irrelevant and lets this reuse `baked` rather than allocate a
-   * placeholder texture.
-   */
-  normal: BakedArt | null;
   phaseOffset: number;
   beatPhase: SharedValue<number>;
   speedNorm: SharedValue<number>;
+  effort: SharedValue<number>;
   yaw: SharedValue<number>;
   /** Turn-commitment scalar driving the body-bend term below — see `ARC_GAIN_PX_PER_RAD`'s doc comment. */
   roll: SharedValue<number>;
   /** Pectoral near/far + caudal hub/radius, for the independent secondary rotation below — see `fish/fin-secondary.ts`. */
   pivots: { pecNear: FinPivot; pecFar: FinPivot; caudal: FinPivot };
+  membrane: MembraneFrame;
 }
 
 /** The swim-bend body: a padded rect, warped through the fish's own baked texture. */
 function WarpedBody({
   baked,
-  normal,
   phaseOffset,
   beatPhase,
   speedNorm,
+  effort,
   yaw,
   roll,
   pivots,
+  membrane,
 }: WarpedBodyProps) {
   const effect = getWarpEffect(Skia);
   const imageRect = Skia.XYWHRect(
@@ -216,19 +213,6 @@ function WarpedBody({
     baked.bounds.y,
     baked.bounds.width,
     baked.bounds.height,
-  );
-  // Both children are sampled at the SAME local-space coordinate the warp
-  // solved for, so they align by construction even though the normal map's
-  // box (the body alone) is much smaller than the albedo's (body + fins +
-  // `BOUNDS_PAD`). No shared bounds to keep in sync — each `ImageShader`
-  // carries its own rect. See `fish/normal-map.ts` for why they differ.
-  const hasNormal = normal !== null;
-  const normalArt = normal ?? baked;
-  const normalRect = Skia.XYWHRect(
-    normalArt.bounds.x,
-    normalArt.bounds.y,
-    normalArt.bounds.width,
-    normalArt.bounds.height,
   );
 
   const uniforms = useDerivedValue<Uniforms>(() => {
@@ -239,13 +223,20 @@ function WarpedBody({
     const edgeOnDamp = lerp(0.35, 1, Math.abs(Math.cos(yaw.value)));
     const speed = Math.min(1, speedNorm.value);
     const phaseNow = beatPhase.value + phaseOffset;
-    // Fin secondary motion idles down at rest and damps edge-on the same
-    // way the base wave's `ampScale` does — a resting or edge-on fish's
-    // fins settle rather than keep sculling at full amplitude.
-    const finDamp = lerp(0.3, 1, speed) * edgeOnDamp;
-    const pecNearAmp = PEC_FIN_AMP_MAX * Math.sin(phaseNow + PEC_PHASE_OFFSET) * finDamp;
-    const pecFarAmp = PEC_FIN_AMP_MAX * Math.sin(phaseNow + PEC_PHASE_OFFSET + Math.PI) * finDamp;
+    // Tail and body follow EFFORT, not speed: a coasting fish is still moving
+    // fast but its tail has gone quiet.
+    const drive = 0.3 * speed + 0.7 * effort.value;
+    const finDamp = lerp(0.3, 1, drive) * edgeOnDamp;
+    // Pectorals do the opposite. A hovering molly holds station by sculling
+    // them; under way it tucks them in.
+    const scull = PEC_FIN_AMP_MAX * lerp(1, 0.45, drive) * edgeOnDamp;
+    const scullPhase = phaseNow * 1.5 + PEC_PHASE_OFFSET;
+    const pecNearAmp = scull * Math.sin(scullPhase);
+    const pecFarAmp = scull * Math.sin(scullPhase + Math.PI);
     const caudalAmp = CAUDAL_FIN_AMP_MAX * Math.sin(phaseNow - CAUDAL_LAG_RAD) * finDamp;
+    // Shortest when the tail crosses the midline, where it moves fastest.
+    const sweep = Math.cos(phaseNow - SPINE_K);
+    const squash = TAIL_SQUASH_MAX * sweep * sweep * lerp(0.35, 1, drive) * edgeOnDamp;
     // The warp runs in pre-mirror local space, but `liveTransform`'s `w`
     // mirrors nose-right fish (w < 0 exactly when cos(yaw) >= 0 — see that
     // derivation below). Without correcting for it, the same signed
@@ -260,7 +251,7 @@ function WarpedBody({
     return {
       boundsX: baked.bounds.x,
       boundsWidth: baked.bounds.width,
-      ampScale: lerp(SPINE_AMP_MIN, SPINE_AMP_MAX, speed) * edgeOnDamp,
+      ampScale: lerp(SPINE_AMP_MIN, SPINE_AMP_MAX, drive) * edgeOnDamp,
       k: SPINE_K,
       phase: phaseNow,
       bendAmp,
@@ -275,13 +266,14 @@ function WarpedBody({
       pecNearAmp,
       pecFarAmp,
       caudalAmp,
-      // Relight (core/sksl/warp.ts). `relightYaw` is where the broadside/
-      // edge-on convention and the draw-time mirror are reconciled; keeping
-      // the yaw term here rather than in the transform is the whole point —
-      // it's what makes the highlight travel across the flank as the fish
-      // turns instead of riding along with the texture.
-      ...(hasNormal ? RELIGHT_STATIC_UNIFORMS : RELIGHT_OFF_UNIFORMS),
-      ...(hasNormal ? relightYaw(yaw.value) : { yawCos: 1, yawSin: 0 }),
+      tail: [membrane.tailX, membrane.tailLen, squash, SHEEN_MAX * lerp(0.4, 1, drive)],
+      // Never fully still: fins drift in the current even at rest.
+      flutter: [
+        membrane.topEdge,
+        membrane.bottomEdge,
+        FIN_FLUTTER_MAX * lerp(0.55, 1, drive),
+        FLUTTER_K,
+      ],
     };
   });
 
@@ -306,43 +298,17 @@ function WarpedBody({
           ty="decal"
           sampling={{ filter: FilterMode.Linear, mipmap: MipmapMode.Linear }}
         />
-        {/* `decal` is load-bearing here, not just a copy of the line above:
-            outside this rect the shader must read (0,0,0,0) so its `mask`
-            lands at 0 and fins keep their baked colour. No mipmaps — the map
-            is authored coarse (`NORMAL_PX_PER_UNIT`) and is magnified, never
-            minified, so a mip chain would be pure allocation. */}
-        <ImageShader
-          image={normalArt.image}
-          rect={normalRect}
-          fit="fill"
-          tx="decal"
-          ty="decal"
-          sampling={{ filter: FilterMode.Linear, mipmap: MipmapMode.None }}
-        />
       </Shader>
     </Rect>
   );
 }
 
-/**
- * `memo`'d because the tank re-renders on every `["sessions"]` cache write —
- * selling a fish, finishing a session — and the Tank screen stays mounted
- * underneath the screens pushed over it, so those writes arrive while this is
- * off-screen too. Every prop `aquarium-canvas.tsx` passes is either a
- * primitive or a reference that is stable by construction (`traits` per row
- * object via `use-owned-fish.ts`'s cache, `bounds` from layout state,
- * `climbProps` memoised), so an unrelated write now bails out here instead of
- * re-running anatomy/pivot work for every fish in the tank.
- *
- * Note this is `React.memo`, unrelated to the file's `"use no memo"` pragma
- * (React Compiler) at the top — that opt-out is exactly why the memo has to
- * be written by hand.
- */
 export const FishLayer = memo(function FishLayer({
   traits,
   stage,
   status,
   bounds,
+  roam,
   scale: baseScale,
   seed,
   mode = "tank",
@@ -362,11 +328,6 @@ export const FishLayer = memo(function FishLayer({
     shrink ? MAX_RENDER_SCALE_TANK : MAX_RENDER_SCALE_CENTER,
   );
   const baked = getCachedFish(traits, stage, dpr);
-  // Shared across every fish of this body type and stage — see
-  // `render/normal-cache.ts` for why that key space is small enough not to
-  // need a budget. Deliberately not `dpr`-keyed: the field is smooth, so it
-  // is authored once at its own density and magnified.
-  const normal = getCachedNormalMap(traits, stage);
 
   // Crossfade the previous stage's bake into this one when `stage` advances
   // (egg -> fry -> juvenile -> adult on the session screen) instead of the
@@ -375,22 +336,14 @@ export const FishLayer = memo(function FishLayer({
   // fish is always `"adult"` (see `use-owned-fish.ts`), so this only ever
   // fires for the live session-screen fish.
   const prevStageRef = useRef(stage);
-  // Both textures, not just the albedo: the outgoing stage has its own
-  // normal map (STAGE_SQUISH changes the cross-section), so pairing the new
-  // stage's map with the old stage's bake would light a body shape that is
-  // not the one being drawn.
-  const [transitionFrom, setTransitionFrom] = useState<{
-    baked: BakedArt;
-    normal: BakedArt | null;
-  } | null>(null);
+  const [transitionFrom, setTransitionFrom] = useState<BakedArt | null>(null);
   const crossfade = useSharedValue(1);
   useEffect(() => {
     if (prevStageRef.current === stage) return;
     const prevBaked = getCachedFish(traits, prevStageRef.current, dpr);
-    const prevNormal = getCachedNormalMap(traits, prevStageRef.current);
     prevStageRef.current = stage;
     if (!prevBaked) return;
-    setTransitionFrom({ baked: prevBaked, normal: prevNormal });
+    setTransitionFrom(prevBaked);
     crossfade.value = 0;
     crossfade.value = withTiming(1, { duration: 600 }, (finished) => {
       if (finished) runOnJS(setTransitionFrom)(null);
@@ -402,7 +355,19 @@ export const FishLayer = memo(function FishLayer({
   // Fin secondary motion pivots — pure geometry (no rasterizing), cheap
   // enough to recompute whenever `traits` changes at all rather than fight
   // the linter over which of its fields actually affect fin shape.
-  const pivots = useMemo(() => finPivotsFor(buildFishAnatomy(traits).fins), [traits]);
+  const { pivots, membrane } = useMemo(() => {
+    const { fins, landmarks } = buildFishAnatomy(traits);
+    const { x, width } = fins.caudal.bbox;
+    return {
+      pivots: finPivotsFor(fins),
+      membrane: {
+        tailX: landmarks.peduncleTop.x,
+        tailLen: x + width - landmarks.peduncleTop.x,
+        topEdge: landmarks.backPeak.y,
+        bottomEdge: landmarks.bellyLow.y,
+      },
+    };
+  }, [traits]);
 
   // Per-fish personality (pure function of seed — see sim/personality.ts):
   // bolder fish roam closer to the glass, all fish cruise at their own
@@ -442,19 +407,24 @@ export const FishLayer = memo(function FishLayer({
           // Height is untouched: `swim.ts` only steers away from the x/z
           // walls — y is a hard position clamp with no yaw effect, so box
           // height was never part of this.
-          minX: bounds.width * 0.12,
-          maxX: bounds.width * 0.88,
+          // A big fish in a small frame needs room for its own length.
+          minX: Math.max(bounds.width * 0.12, bakedHalfWidth * 0.8),
+          maxX: bounds.width - Math.max(bounds.width * 0.12, bakedHalfWidth * 0.8),
           minY: bounds.height * 0.3,
           maxY: bounds.height * 0.62,
         }
       : (() => {
-          const minX = isFront ? bounds.width * 0.2 : insetX;
-          const maxX = isFront ? bounds.width * 0.86 : Math.max(insetX + 1, bounds.width - insetX);
+          const left = roam?.left ?? 0;
+          const right = roam?.right ?? bounds.width;
+          const top = (roam?.top ?? 0) + insetTop;
+          const span = right - left;
+          const minX = left + (isFront ? span * 0.2 : insetX);
+          const maxX = isFront ? left + span * 0.86 : Math.max(minX + 1, right - insetX);
           const rawMaxY =
             Math.max(insetTop + 1, bounds.height - sandHeightFor(bounds.height) - insetBottom) -
             (hasDepth ? (1 - (depth ?? 0)) * bounds.height * 0.06 : 0) -
             (isFront ? bounds.height * 0.12 : 0);
-          const { minY, maxY } = biasedDepthRange(insetTop, rawMaxY, personality.depthBias);
+          const { minY, maxY } = biasedDepthRange(top, rawMaxY, personality.depthBias);
           return {
             minX,
             maxX,
@@ -543,7 +513,9 @@ export const FishLayer = memo(function FishLayer({
       baked.bounds.height,
     );
     const restingHalfHeight = (baked.bounds.height / 2) * scale;
-    const deadX = insetX + ((seed * 9973) % 1) * Math.max(1, bounds.width - insetX * 2);
+    const deadLeft = roam?.left ?? 0;
+    const deadSpan = (roam?.right ?? bounds.width) - deadLeft;
+    const deadX = deadLeft + insetX + ((seed * 9973) % 1) * Math.max(1, deadSpan - insetX * 2);
     const deadY = bounds.height - sandHeightFor(bounds.height) * 0.4 - restingHalfHeight;
     const deadTransform: Transforms3d = [
       { translateX: deadX },
@@ -571,27 +543,29 @@ export const FishLayer = memo(function FishLayer({
       {transitionFrom && (
         <Group opacity={fadeOut}>
           <WarpedBody
-            baked={transitionFrom.baked}
-            normal={transitionFrom.normal}
+            baked={transitionFrom}
             phaseOffset={phase}
             beatPhase={swim.beatPhase}
             speedNorm={swim.speedNorm}
+            effort={swim.effort}
             yaw={swim.yaw}
             roll={swim.roll}
             pivots={pivots}
+            membrane={membrane}
           />
         </Group>
       )}
       <Group opacity={fadeIn}>
         <WarpedBody
           baked={baked}
-          normal={normal}
           phaseOffset={phase}
           beatPhase={swim.beatPhase}
           speedNorm={swim.speedNorm}
+          effort={swim.effort}
           yaw={swim.yaw}
           roll={swim.roll}
           pivots={pivots}
+          membrane={membrane}
         />
       </Group>
     </Group>

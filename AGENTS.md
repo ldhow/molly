@@ -14,10 +14,10 @@ Project-specific deviations from the skill (agreed, do not "fix"):
 - **No Jest yet.** Business logic still goes in pure functions (`utils/`) so it's testable when the runner lands.
 - Small per-feature `utils/` and `constants/` folders are allowed alongside the skill's standard folders.
 
-Domain notes: the single `sessions` table is the source of truth — tank fish, stats, streaks, unlocks are all derived at read time via React Query (`SESSIONS_QUERY_KEY`); never add denormalized counters. Session life/death judgments are pure timestamp functions in `src/features/session/utils/machine.ts` — never background JS timers. Full design doc: [src/docs/PLAN.md](src/docs/PLAN.md).
+Domain notes: `sessions` is the source of truth for focus, and `decor_items` / `coin_grants` are ledgers — tank fish, stats, streaks, unlocks and the coin balance are all derived at read time via React Query (`SESSIONS_QUERY_KEY`); never add denormalized counters. Session life/death judgments are pure timestamp functions in `src/features/session/utils/machine.ts` — never background JS timers. Full design doc: [src/docs/PLAN.md](src/docs/PLAN.md).
 
 # Running
 
 Use `npx expo start --port 8082` (8081 is occupied on this machine) against the **EAS development build** — the project has moved off Expo Go, so packages with native code are allowed now. Android: AVD `molly`. Never `expo run:ios` (SDK 57 needs a newer Xcode than this machine has).
 
-Fish art needs no device: `yarn fish:preview` renders every variety to `src/docs/fish-preview.html` from the same render-spec the app uses, and `scripts/fish-path-editor.html` (open directly in a browser) is a visual editor for drawing/reshaping the body and fin Bézier curves by hand and exporting code to paste in. See the "How a fish is drawn" section of CLAUDE.md before changing anything under `src/shared/fish/`.
+Fish art needs no device: `yarn aquarium:preview` renders every variety to `src/docs/aquarium-preview.html` from the same code the app uses. See the "How a fish is drawn" section of CLAUDE.md before changing anything under `src/shared/aquarium/fish/`.

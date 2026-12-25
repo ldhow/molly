@@ -6,20 +6,11 @@
 // are directly editable art, not a fit — see `anatomy.ts`'s header for why
 // this replaced `legacy-fit.ts`.
 //
-// Art direction: `standard` was originally a plump storybook companion fish
-// (aspect ~2.0:1) — "update 2d fish v2" plan Part D leaned it out toward a
-// reference image's more elongated, flowing-fin look (aspect ~2.35:1, all
-// `top`/`bottom` depths scaled by 0.86 from the original table, length/x0
-// and every u-position unchanged so crest position, snout bluntness, and
-// peduncle centering all carry over unaltered — see PROPORTION_SPEC in
-// `scripts/verify-aquarium.ts` for the checked range). `balloon` is
-// deliberately UNCHANGED: it's its own distinct puffy body type, not a
-// second point on the same lean/plump axis, and the reference image treats
-// "Balloon (Short)" as its own thing too. A back that crests forward of
-// centre (a "shoulders up" read), a deep belly cresting just past centre,
-// and a confident taper into an ON-AXIS peduncle waist are still the shared
-// silhouette language between both bodies (legacy's peduncle rides high
-// off-axis at `peduncleMidY ≈ -4.85`; here it's ≈ -0.65 on `standard`).
+// Art direction: `standard` is a lean molly (aspect ~2.3:1); `balloon` is its
+// own short, deep-bodied type (~1.4:1), not a second point on the same axis.
+// Both share a crest forward of centre, a belly past centre, and an on-axis
+// peduncle. The accepted ranges are `PROPORTION_SPEC` in
+// `scripts/verify-aquarium.ts` — fix the table, not the range.
 //
 // Measurement convention (state it explicitly, the old comment didn't):
 // aspect = length(nose -> peduncle) / max(top(u) + bottom(u)) over u in [0,1].
@@ -48,127 +39,43 @@ export interface BodyProfile {
   bottom: CurvePoint[];
 }
 
-// All y-values are the original plump-storybook table x 0.86 (see the art-
-// direction comment above) — a uniform depth scale, not a shape redesign,
-// so the crest/belly u-positions and relative proportions are unchanged.
+// Drawn from a real molly: a small blunt mouth set high on the snout, a back
+// that rises in one unbroken line to the dorsal, a full belly past centre,
+// and a sturdy peduncle that levels off before the tail — the flat run at
+// u > 0.95 is what lets the caudal continue the body instead of capping it.
 const STANDARD: BodyProfile = {
   x0: -56,
   length: 104,
   top: [
-    {
-      x: 0.005,
-      y: 6.127,
-    },
-    {
-      x: 0.109,
-      y: 10.26,
-    },
-    {
-      x: 0.188,
-      y: 15.132,
-    },
-    {
-      x: 0.288,
-      y: 17.642,
-    },
-    {
-      x: 0.371,
-      y: 18.823,
-    },
-    {
-      x: 0.441,
-      y: 19.118,
-    },
-    {
-      x: 0.536,
-      y: 18.823,
-    },
-    {
-      x: 0.65,
-      y: 17.051,
-    },
-    {
-      x: 0.732,
-      y: 13.951,
-    },
-    {
-      x: 0.816,
-      y: 10.998,
-    },
-    {
-      x: 0.883,
-      y: 8.784,
-    },
-    {
-      x: 0.942,
-      y: 7.603,
-    },
-    {
-      x: 1,
-      y: 7.3,
-    },
-    {
-      x: 1.1,
-      y: 5.8,
-    },
+    { x: 0, y: 6.6 },
+    { x: 0.05, y: 9.3 },
+    { x: 0.12, y: 12.6 },
+    { x: 0.2, y: 15.8 },
+    { x: 0.3, y: 18.8 },
+    { x: 0.42, y: 20.3 },
+    { x: 0.54, y: 19.4 },
+    { x: 0.66, y: 16.6 },
+    { x: 0.78, y: 12.8 },
+    { x: 0.88, y: 10 },
+    { x: 0.95, y: 8.9 },
+    { x: 1, y: 8.6 },
+    { x: 1.1, y: 8.4 },
   ],
   bottom: [
-    {
-      x: 0.035,
-      y: 5.684,
-    },
-    {
-      x: 0.088,
-      y: 9.965,
-    },
-    {
-      x: 0.164,
-      y: 15.575,
-    },
-    {
-      x: 0.252,
-      y: 20.299,
-    },
-    {
-      x: 0.336,
-      y: 24.285,
-    },
-    {
-      x: 0.428,
-      y: 25.319,
-    },
-    {
-      x: 0.511,
-      y: 25.023,
-    },
-    {
-      x: 0.606,
-      y: 22.661,
-    },
-    {
-      x: 0.697,
-      y: 19.266,
-    },
-    {
-      x: 0.779,
-      y: 15.575,
-    },
-    {
-      x: 0.877,
-      y: 11.884,
-    },
-    {
-      x: 0.94,
-      y: 8.8,
-    },
-    {
-      x: 1,
-      y: 6,
-    },
-    {
-      x: 1.1,
-      y: 4.8,
-    },
+    { x: 0, y: 4.7 },
+    { x: 0.05, y: 8.3 },
+    { x: 0.12, y: 12.9 },
+    { x: 0.2, y: 17.2 },
+    { x: 0.3, y: 21.3 },
+    { x: 0.4, y: 23.9 },
+    { x: 0.53, y: 24.7 },
+    { x: 0.61, y: 23.6 },
+    { x: 0.7, y: 19.6 },
+    { x: 0.8, y: 14.2 },
+    { x: 0.88, y: 10.6 },
+    { x: 0.95, y: 8.9 },
+    { x: 1, y: 8.4 },
+    { x: 1.1, y: 8.2 },
   ],
 };
 
@@ -176,120 +83,35 @@ const BALLOON: BodyProfile = {
   x0: -48,
   length: 92,
   top: [
-    {
-      x: -0.079,
-      y: 8.341,
-    },
-    {
-      x: 0.068,
-      y: 10.408,
-    },
-    {
-      x: 0.2,
-      y: 14.394,
-    },
-    {
-      x: 0.254,
-      y: 19.118,
-    },
-    {
-      x: 0.352,
-      y: 21.923,
-    },
-    {
-      x: 0.429,
-      y: 22.661,
-    },
-    {
-      x: 0.5,
-      y: 22.956,
-    },
-    {
-      x: 0.598,
-      y: 21.185,
-    },
-    {
-      x: 0.688,
-      y: 18.38,
-    },
-    {
-      x: 0.76,
-      y: 16.166,
-    },
-    {
-      x: 0.85,
-      y: 13.065,
-    },
-    {
-      x: 0.935,
-      y: 11.441,
-    },
-    {
-      x: 1.01,
-      y: 11.294,
-    },
-    {
-      x: 1.037,
-      y: 9.817,
-    },
+    { x: 0, y: 8.6 },
+    { x: 0.06, y: 12.4 },
+    { x: 0.14, y: 17.8 },
+    { x: 0.24, y: 23 },
+    { x: 0.34, y: 25.8 },
+    { x: 0.44, y: 26.6 },
+    { x: 0.55, y: 25.2 },
+    { x: 0.66, y: 21 },
+    { x: 0.78, y: 15 },
+    { x: 0.88, y: 11.2 },
+    { x: 0.95, y: 9.6 },
+    { x: 1, y: 9.2 },
+    { x: 1.1, y: 9 },
   ],
   bottom: [
-    {
-      x: 0.018,
-      y: 3.617,
-    },
-    {
-      x: 0.134,
-      y: 15.575,
-    },
-    {
-      x: 0.187,
-      y: 25.023,
-    },
-    {
-      x: 0.269,
-      y: 32.7,
-    },
-    {
-      x: 0.365,
-      y: 35.948,
-    },
-    {
-      x: 0.45,
-      y: 36.538,
-    },
-    {
-      x: 0.554,
-      y: 35.062,
-    },
-    {
-      x: 0.646,
-      y: 32.257,
-    },
-    {
-      x: 0.731,
-      y: 26.795,
-    },
-    {
-      x: 0.785,
-      y: 21.185,
-    },
-    {
-      x: 0.846,
-      y: 14.542,
-    },
-    {
-      x: 0.923,
-      y: 9.522,
-    },
-    {
-      x: 1.034,
-      y: 8.046,
-    },
-    {
-      x: 1.047,
-      y: 7.751,
-    },
+    { x: 0, y: 7.6 },
+    { x: 0.05, y: 14 },
+    { x: 0.12, y: 22.5 },
+    { x: 0.2, y: 30.5 },
+    { x: 0.3, y: 36.6 },
+    { x: 0.41, y: 38.8 },
+    { x: 0.54, y: 39.6 },
+    { x: 0.63, y: 37.4 },
+    { x: 0.74, y: 30.4 },
+    { x: 0.83, y: 20.5 },
+    { x: 0.9, y: 13 },
+    { x: 0.96, y: 9.4 },
+    { x: 1, y: 8.6 },
+    { x: 1.1, y: 8.4 },
   ],
 };
 

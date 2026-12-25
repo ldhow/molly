@@ -1,8 +1,6 @@
 # The aquarium renderer
 
-The 2D tank renderer — official as of the legacy renderer's removal — selectable
-via the render-mode toggle (labelled **2D**) alongside the 3D renderer
-(`@/shared/components/tank/tank-canvas-3d.tsx`). See
+The tank renderer: the only one the app ships. See
 [`src/docs/aquarium-guide.md`](../../docs/aquarium-guide.md) for the full
 design rationale — this file is the quick orientation map.
 
@@ -26,20 +24,12 @@ This tree imports only:
 - `@/shared/lib/{color,rng,seed,path2d}` — dependency-free pure helpers,
   already shared with the 3D renderer.
 - `@/shared/constants/*` — generic shared utilities, not renderer code.
-- `@/shared/store/scene-art-store.ts` — the procedural/sprites toggle, read
-  only by `render/aquarium-canvas.tsx`.
 
 `render/fish-preview.tsx` and `render/creature-preview.tsx` additionally
 import `expo-image`. They show an already-baked texture as a flat thumbnail,
 and a Skia `<Canvas>` there costs a native view plus its own EGL window
 surface per tile — see `render/baked-uri.ts` for why that price is only worth
 paying for the animated tank canvas.
-
-One deliberate exception: `scene/sprites/sprite-sources.ts` imports from
-`@/assets/images/scene/*` (raster PNGs for the "sprites" background art
-mode, see `scene/sprites/sprite-manifest.ts`) — the only file in this tree
-allowed to, since Metro's asset `require` needs the real bundler and every
-other module here stays plain-Node-runnable.
 
 Note `@/shared/fish/render-spec.ts` is intentionally NOT in this list even
 though it still exists — the 3D renderer's skin-texture bake depends on it
@@ -54,20 +44,9 @@ and `render/creature-preview.tsx` (the static per-tile previews used by the
 Holding Tank tile, Fishdex cards, and the home-screen picker), and
 `index.ts`'s exports.
 
-`index.ts` also re-exports `scene/sprites/sprite-manifest.ts`'s `SCENE_SPRITES`/
-`SpriteId` and `sprite-sources.ts`'s `SPRITE_SOURCES` — plain data that was
-already a de facto public contract for Node tooling (`verify-aquarium.ts`,
-`aquarium-design-editor.ts`) before it had a formal export. `@/shared/decor/catalog.ts`
-(the Decor Store's priced item list) is a view over these same ids, and its
-shop tiles need `SPRITE_SOURCES` for thumbnails — re-exporting here, rather
-than having `shared/decor/` reach into `scene/sprites/` directly, keeps this
-tree's boundary a single seam instead of a rule with exceptions. It also
-re-exports the `SpritePlacement`/`SpriteSceneTheme`/`PlacedSprite` types (zero
-runtime cost) and the `composeSpriteScene` function itself so
-`@/shared/decor/scape.ts` can build a theme from owned+placed decor, and the
-Decorate screen can run that same pure composition a second time to hit-test
-"which piece did this tap land on" (tap-to-select on the canvas), without
-either reaching into `scene/compose-sprites.ts` directly.
+`index.ts` also exports `composeScene` and the scene types: the Decorate screen
+runs the same pure composition a second time to work out which piece a tap
+landed on.
 
 ## Structure
 
@@ -95,16 +74,8 @@ either reaching into `scene/compose-sprites.ts` directly.
   goes through; `bake-placeholder.ts` is the rigid-blob fallback for any
   species without a `case` in that dispatcher yet. See
   `src/docs/aquarium-guide.md`'s "Creatures" section for the full picture.
-- `scene/` — procedural planted-aquarium decor: generators (`gen/`),
-  composition (`compose.ts`), the authored theme (`themes/`), and
-  `backdrop.ts` — the seeded far/back fill that covers the full canvas width
-  behind that theme. The fill is confined to `far`/`back` at the type level
-  and draws from a fixed pool of literal-scale variants; both constraints are
-  load-bearing, see its header and the guide. Its
-  sprite-mode counterpart lives alongside it: `sprites/` (the PNG manifest +
-  RN `require` sources), `compose-sprites.ts`, and
-  `themes/nature-scape-sprites.ts` — see `sprites/sprite-manifest.ts`'s
-  header for how the two modes relate.
+- `scene/` — procedural planted decor: generators (`gen/`), composition
+  (`compose.ts`), depth haze (`depth.ts`) and the authored themes (`themes/`).
 - `sim/` — per-fish steering (`swim.ts`, `use-v2-swim.ts`) and personality
   (`personality.ts`) — shared as-is by every species, molly and otherwise.
 - `render/` — React/Skia components: `aquarium-canvas.tsx` (the tank view,
@@ -113,10 +84,8 @@ either reaching into `scene/compose-sprites.ts` directly.
   non-swimming molly preview), `creature-layer.tsx` + `creature-cache.ts`
   (the other 5 species) + `creature-preview.tsx` (its non-molly
   counterpart), `dead-fish.ts` (shared corpse-rendering constants), `water.tsx`,
-  `scene-layers.tsx` + `decor-cache.ts` (procedural decor) and
-  `sprite-layers.tsx` (its sprite-mode counterpart — `SpriteLayerGroup` +
-  `SpriteSubstrate` + `SpriteWater`, no bake/cache since the PNG already is
-  the texture), `parallax.tsx` (the shared drift camera both use),
+  `scene-layers.tsx` + `decor-cache.ts` (decor), `parallax.tsx` (the drift
+  camera),
   `bubbles.tsx`.
 
 ## Verification

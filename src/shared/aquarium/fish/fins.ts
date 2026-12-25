@@ -9,15 +9,20 @@
 // (`render-spec.ts`) clips patterns to the body only, and `pigment.ts`
 // clipping to the full silhouette was the deviation, not the norm.
 //
-// ONE generic fan builder instead of six hand-authored shapes. A fin is a
-// hub (anchored to the CURRENT body curve, so it tracks any future
-// re-sculpt with no separate constants — the same rule the legacy renderer's
-// `anchorFinRoot` encoded by hand) plus a ring of rays, each ending at a tip;
-// the margin between consecutive tips is a quadratic curve bulging outward
-// (convex webbing) or inward (a forked/concave margin — this is how a
-// lyretail's notch is built, and it is the one shape a "function of u"
-// profile bump genuinely cannot express, since a real lyre's lobes curve
-// backward past the notch).
+// ONE generic builder instead of six hand-authored shapes. A fin is a short
+// table of CONTROL rays (angle + length from a hub anchored to the current
+// body curve, so it tracks any re-sculpt), and everything drawn is derived:
+//
+// - the margin is a smooth spline through the control tips, so a fork
+//   (lyretail) is just tips that recede and return;
+// - the root is a BASE LINE (`uEnd`), not a point. A real dorsal is hinged
+//   along a third of the back; hanging it off one point is what made the old
+//   fins read as paddles on a stick;
+// - the visible rays are resampled from the control table (`rayCount`), each
+//   one curving out of its own spot on the base and forking near the margin.
+//
+// Control tips are measured from the hub even when the base is long, which is
+// what `scripts/aquarium-design-editor.ts`'s drag handles assume.
 //
 // Dependency-free: no React/RN/Skia. Runs under plain Node.
 
@@ -54,6 +59,14 @@ export interface FinSpec {
   layer: "behind" | "front";
   /** Only for side:"flank" — fraction of half-height, signed (+down). */
   flankY?: number;
+  /** Where the fin's base ends along the body (top/bottom fins). Omit for a single-point root. */
+  uEnd?: number;
+  /** Height of the root line, local units ("rear"/"flank" fins). */
+  rootSpread?: number;
+  /** Rays actually drawn — independent of how many control rays shape the margin. */
+  rayCount?: number;
+  /** 0 = straight rays, 1 = rays leave along `axisDeg` and bend to their tip. Default 0.5. */
+  sweep?: number;
 }
 
 export interface FinShape {
@@ -63,20 +76,19 @@ export interface FinShape {
   /** Ray tip points in fan order, first-to-last — `rimD`'s endpoints (`tips[0]`, `tips[tips.length-1]`) as raw coordinates, for callers bridging into the rim without parsing the path string. */
   tips: XY[];
   rays: string[];
+  /** The forked outer ends of `rays` — drawn finer. */
+  branches: string[];
+  /** Point on the membrane: `t` across the fan (0..1), `s` from root (0) to margin (1). */
+  at: (t: number, s: number) => XY;
+  /** Root-to-margin axis across the whole fin, for gradients. */
+  gradFrom: XY;
+  gradTo: XY;
   pivot: XY;
   tip: XY;
   bbox: Box;
   alpha: number;
   rayAlpha: number;
   layer: "behind" | "front";
-  /**
-   * How far the hub sits INSIDE the body, in local units — the same
-   * `FinSpec.sink` the hub was placed with. Exposed because `pivot` alone
-   * is not enough to shade a fin: the membrane gradient has to start where
-   * the fin EMERGES from the flank, not at a hub nobody can see. See
-   * `bake-fish.ts`'s `emergence()`.
-   */
-  sink: number;
 }
 
 export interface FinBuildContext {
@@ -114,6 +126,51 @@ function hubFor(spec: FinSpec, ctx: FinBuildContext): XY {
   }
 }
 
+/** Centripetal-ish Catmull-Rom through `knots`, evaluated at `t` in [0,1] across the whole chain. */
+function splineAt(knots: readonly XY[], t: number): XY {
+  const last = knots.length - 1;
+  const pos = Math.max(0, Math.min(1, t)) * last;
+  const i = Math.min(last - 1, Math.floor(pos));
+  const k = pos - i;
+  const p1 = knots[i];
+  const p2 = knots[i + 1];
+  const p0 = knots[i - 1] ?? { x: 2 * p1.x - p2.x, y: 2 * p1.y - p2.y };
+  const p3 = knots[i + 2] ?? { x: 2 * p2.x - p1.x, y: 2 * p2.y - p1.y };
+  const span = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+  // Tangents are clamped to this segment's own length, so a sharp lobe tip
+  // next to a long segment can't fling the curve into a loop.
+  const tangent = (a: XY, b: XY): XY => {
+    const tx = (b.x - a.x) / 2;
+    const ty = (b.y - a.y) / 2;
+    const len = Math.hypot(tx, ty) || 1;
+    const m = Math.min(1, span / len);
+    return { x: tx * m, y: ty * m };
+  };
+  const m1 = tangent(p0, p2);
+  const m2 = tangent(p1, p3);
+  const k2 = k * k;
+  const k3 = k2 * k;
+  const h1 = 2 * k3 - 3 * k2 + 1;
+  const h2 = k3 - 2 * k2 + k;
+  const h3 = -2 * k3 + 3 * k2;
+  const h4 = k3 - k2;
+  return {
+    x: h1 * p1.x + h2 * m1.x + h3 * p2.x + h4 * m2.x,
+    y: h1 * p1.y + h2 * m1.y + h3 * p2.y + h4 * m2.y,
+  };
+}
+
+/** Root position for the ray at `t` — along the body edge, or a short vertical line. */
+function rootAt(spec: FinSpec, ctx: FinBuildContext, hub: XY, t: number): XY {
+  if (spec.side === "top" || spec.side === "bottom") {
+    if (spec.uEnd === undefined) return hub;
+    const u = spec.uRoot + (spec.uEnd - spec.uRoot) * t;
+    const edge = spec.side === "top" ? -ctx.baseTop(u) + spec.sink : ctx.baseBottom(u) - spec.sink;
+    return { x: ctx.x0 + u * ctx.length, y: edge };
+  }
+  return { x: hub.x, y: hub.y + (t - 0.5) * (spec.rootSpread ?? 0) };
+}
+
 export function buildFin(spec: FinSpec, ctx: FinBuildContext): FinShape {
   const ref = spec.ref === "H" ? ctx.halfHeight : ctx.length;
   const hub = hubFor(spec, ctx);
@@ -124,9 +181,9 @@ export function buildFin(spec: FinSpec, ctx: FinBuildContext): FinShape {
     return { x: hub.x + Math.cos(rad) * len, y: hub.y + Math.sin(rad) * len };
   });
 
-  const bulgeAt = (i: number) => (Array.isArray(spec.bulge) ? spec.bulge[i] : spec.bulge);
-
-  let margin = "";
+  // Margin knots: the control tips, plus a bulged midpoint wherever `bulge`
+  // asks for extra webbing (or a notch) between two of them.
+  const knots: XY[] = [tips[0]];
   for (let i = 0; i < tips.length - 1; i++) {
     const a = tips[i];
     const b = tips[i + 1];
@@ -134,416 +191,370 @@ export function buildFin(spec: FinSpec, ctx: FinBuildContext): FinShape {
     const segLen = Math.hypot(b.x - a.x, b.y - a.y) || 1;
     let nx = -(b.y - a.y) / segLen;
     let ny = (b.x - a.x) / segLen;
-    // Orient the normal outward (away from the hub), so positive bulge always
-    // reads as convex webbing regardless of which side of the fin this
-    // segment is on.
-    const towardHubX = hub.x - mid.x;
-    const towardHubY = hub.y - mid.y;
-    if (nx * towardHubX + ny * towardHubY > 0) {
+    if (nx * (hub.x - mid.x) + ny * (hub.y - mid.y) > 0) {
       nx = -nx;
       ny = -ny;
     }
-    const bulge = bulgeAt(i);
-    const ripple = spec.scallop * Math.sin(i * 2.4) * segLen;
-    const push = bulge * segLen + ripple;
-    const cx = mid.x + nx * push;
-    const cy = mid.y + ny * push;
-    margin += ` Q ${F(cx)} ${F(cy)} ${F(b.x)} ${F(b.y)}`;
+    const push = ((Array.isArray(spec.bulge) ? spec.bulge[i] : spec.bulge) * segLen) / 2;
+    // A midpoint ON the chord would pull the spline flat and facet the edge.
+    if (Math.abs(push) < 0.01) {
+      knots.push(b);
+      continue;
+    }
+    knots.push({ x: mid.x + nx * push, y: mid.y + ny * push }, b);
   }
 
-  const d = `M ${F(hub.x)} ${F(hub.y)} L ${F(tips[0].x)} ${F(tips[0].y)}${margin} L ${F(hub.x)} ${F(hub.y)} Z`;
-  const rimD = `M ${F(tips[0].x)} ${F(tips[0].y)}${margin}`;
+  const rayCount = Math.max(2, spec.rayCount ?? tips.length);
+  const axis = {
+    x: Math.cos((spec.axisDeg * Math.PI) / 180),
+    y: Math.sin((spec.axisDeg * Math.PI) / 180),
+  };
+  const sweep = spec.sweep ?? 0.5;
 
-  const rays = tips.map(
-    (t) =>
-      `M ${F(hub.x)} ${F(hub.y)} L ${F(hub.x + (t.x - hub.x) * 0.86)} ${F(hub.y + (t.y - hub.y) * 0.86)}`,
-  );
+  /** Root, control and tip of the (quadratic) ray at `t`. */
+  const rayAt = (t: number): [XY, XY, XY] => {
+    const root = rootAt(spec, ctx, hub, t);
+    const tip = splineAt(knots, t);
+    const half = Math.hypot(tip.x - root.x, tip.y - root.y) / 2;
+    const midX = (root.x + tip.x) / 2;
+    const midY = (root.y + tip.y) / 2;
+    return [
+      root,
+      {
+        x: midX + (root.x + axis.x * half - midX) * sweep,
+        y: midY + (root.y + axis.y * half - midY) * sweep,
+      },
+      tip,
+    ];
+  };
+  const at = (t: number, s: number): XY => {
+    const [r, c, e] = rayAt(t);
+    const q = 1 - s;
+    return {
+      x: q * q * r.x + 2 * q * s * c.x + s * s * e.x,
+      y: q * q * r.y + 2 * q * s * c.y + s * s * e.y,
+    };
+  };
 
-  const xs = [hub.x, ...tips.map((t) => t.x)];
-  const ys = [hub.y, ...tips.map((t) => t.y)];
+  // The margin dips very slightly between rays — webbing stretched between
+  // stiffer struts. Zero at both ends so callers can bridge onto the tips.
+  const STEPS_PER_RAY = 6;
+  const marginSteps = (rayCount - 1) * STEPS_PER_RAY;
+  const margin: XY[] = [];
+  for (let i = 0; i <= marginSteps; i++) {
+    const dip = Math.sin(((i % STEPS_PER_RAY) / STEPS_PER_RAY) * Math.PI) * spec.scallop;
+    margin.push(at(i / marginSteps, 1 - dip));
+  }
+  const marginD = margin
+    .slice(1)
+    .map((p) => ` L ${F(p.x)} ${F(p.y)}`)
+    .join("");
+
+  const roots: XY[] = [];
+  for (let i = 0; i <= 8; i++) roots.push(rootAt(spec, ctx, hub, i / 8));
+
+  const [r0, c0, t0] = rayAt(0);
+  const [r1, c1] = rayAt(1);
+  const d =
+    `M ${F(r0.x)} ${F(r0.y)} Q ${F(c0.x)} ${F(c0.y)} ${F(t0.x)} ${F(t0.y)}${marginD}` +
+    ` Q ${F(c1.x)} ${F(c1.y)} ${F(r1.x)} ${F(r1.y)}` +
+    roots
+      .slice(0, -1)
+      .reverse()
+      .map((p) => ` L ${F(p.x)} ${F(p.y)}`)
+      .join("") +
+    " Z";
+  const rimD = `M ${F(margin[0].x)} ${F(margin[0].y)}${marginD}`;
+
+  const line = (points: XY[]) =>
+    points.map((p, i) => `${i === 0 ? "M" : "L"} ${F(p.x)} ${F(p.y)}`).join(" ");
+  const rays: string[] = [];
+  const branches: string[] = [];
+  const gap = 1 / (rayCount - 1);
+  for (let i = 0; i < rayCount; i++) {
+    const t = i * gap;
+    const samples = [0, 0.15, 0.3, 0.45, 0.6, 0.75, 0.88];
+    rays.push(line(samples.map((s) => at(t, s))));
+    for (const side of [-1, 1]) {
+      const end = t + side * gap * 0.3;
+      if (end < 0 || end > 1) continue;
+      branches.push(line([at(t, 0.58), at(t + side * gap * 0.16, 0.78), at(end, 0.97)]));
+    }
+  }
+
+  const all = [...roots, ...margin, ...tips];
+  const xs = all.map((p) => p.x);
+  const ys = all.map((p) => p.y);
   const minX = Math.min(...xs);
-  const maxX = Math.max(...xs);
   const minY = Math.min(...ys);
-  const maxY = Math.max(...ys);
-  const bbox: Box = { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
+  const bbox: Box = {
+    x: minX,
+    y: minY,
+    width: Math.max(...xs) - minX,
+    height: Math.max(...ys) - minY,
+  };
 
-  const tip = tips[Math.floor(tips.length / 2)];
+  // Gradient axis: middle of the base, straight out to the farthest margin.
+  const mean = (pts: XY[]): XY => ({
+    x: pts.reduce((sum, p) => sum + p.x, 0) / pts.length,
+    y: pts.reduce((sum, p) => sum + p.y, 0) / pts.length,
+  });
+  const gradFrom = mean(roots);
+  const out = mean(margin);
+  const outLen = Math.hypot(out.x - gradFrom.x, out.y - gradFrom.y) || 1;
+  const dir = { x: (out.x - gradFrom.x) / outLen, y: (out.y - gradFrom.y) / outLen };
+  const reach = Math.max(
+    ...margin.map((p) => (p.x - gradFrom.x) * dir.x + (p.y - gradFrom.y) * dir.y),
+  );
 
   return {
     d,
     rimD,
     tips,
     rays,
+    branches,
+    at,
+    gradFrom,
+    gradTo: { x: gradFrom.x + dir.x * reach, y: gradFrom.y + dir.y * reach },
     pivot: hub,
-    tip,
+    tip: tips[Math.floor(tips.length / 2)],
     bbox,
     alpha: spec.alpha,
     rayAlpha: spec.rayAlpha,
     layer: spec.layer,
-    sink: spec.sink,
   };
 }
 
 // ---------------------------------------------------------------------------
 // Trait tables — the extensibility seam. Local frame: x0 = -56, L = 104,
 // FIN_REF_HALF_HEIGHT (H) = 26 (standard); peduncle midline y ≈ -0.75.
-// Authored against `body-profile.ts`'s original silhouette and cross-checked
-// by `verify-aquarium.ts`'s hub/tip/simplicity assertions — no legacy art
-// reference. Softer dial than a realistic fish on purpose: `bulge` up /
-// `scallop` down for rounder, less spiky-comb margins (the storybook read).
+// Authored against `body-profile.ts`'s silhouette and cross-checked by
+// `verify-aquarium.ts`'s hub/tip/simplicity assertions.
+//
+// Tall fins are bounded by the spine-warp fold budget (spine.ts), which
+// `balloon` hits first. Re-run `yarn verify:aquarium` after growing one.
 // ---------------------------------------------------------------------------
 
 export const DORSAL_FIN: Record<DorsalId, FinSpec> = {
   standard: {
-    uRoot: 0.46,
+    uRoot: 0.42,
+    uEnd: 0.71,
+    rayCount: 13,
+    sweep: 0.55,
     side: "top",
     sink: 7,
-    axisDeg: -80,
+    axisDeg: -56,
     ref: "H",
-    rays: [
-      {
-        dAngleDeg: -5.335,
-        lenFrac: 0.614,
-      },
-      {
-        dAngleDeg: 15.413,
-        lenFrac: 1.159,
-      },
-      {
-        dAngleDeg: 39.297,
-        lenFrac: 1.654,
-      },
-      {
-        dAngleDeg: 53.243,
-        lenFrac: 1.948,
-      },
-      {
-        dAngleDeg: 72.491,
-        lenFrac: 1.717,
-      },
-      {
-        dAngleDeg: 83.322,
-        lenFrac: 0.965,
-      },
-    ],
-    bulge: 0.18,
-    scallop: 0.03,
+    bulge: 0,
+    scallop: 0.007,
     alpha: 1,
-    rayAlpha: 0.3,
+    rayAlpha: 0.5,
     layer: "behind",
+    rays: [
+      { dAngleDeg: -9.3, lenFrac: 1.012 },
+      { dAngleDeg: 1.4, lenFrac: 1.387 },
+      { dAngleDeg: 16.4, lenFrac: 1.632 },
+      { dAngleDeg: 32.4, lenFrac: 1.748 },
+      { dAngleDeg: 47.7, lenFrac: 1.773 },
+      { dAngleDeg: 59.9, lenFrac: 1.652 },
+    ],
   },
-  // HARD CAP: past ~1.6·H (against the fixed FIN_REF_HALF_HEIGHT reference —
-  // see anatomy.ts) the spine-warp injectivity budget (spine.ts) crosses the
-  // fold-safety threshold. Don't raise this without re-running
-  // `verify-aquarium.ts`'s spine sweep across ALL body types — `balloon`'s
-  // own larger silhouette adds to the same bake bounds a tall dorsal pushes
-  // on, so it fails first.
   sailfin: {
-    uRoot: 0.38,
+    uRoot: 0.34,
+    uEnd: 0.8,
+    rayCount: 18,
+    sweep: 0.55,
     side: "top",
     sink: 8,
-    axisDeg: -84,
+    axisDeg: -60,
     ref: "H",
-    rays: [
-      {
-        dAngleDeg: 26.707,
-        lenFrac: 0.838,
-      },
-      {
-        dAngleDeg: 40.972,
-        lenFrac: 1.68,
-      },
-      {
-        dAngleDeg: 65.574,
-        lenFrac: 2.829,
-      },
-      {
-        dAngleDeg: 76.156,
-        lenFrac: 2.626,
-      },
-      {
-        dAngleDeg: 82.502,
-        lenFrac: 2.622,
-      },
-      {
-        dAngleDeg: 91.377,
-        lenFrac: 2.166,
-      },
-      {
-        dAngleDeg: 98.547,
-        lenFrac: 1.659,
-      },
-      {
-        dAngleDeg: 88.467,
-        lenFrac: 0.739,
-      },
-    ],
-    bulge: 0.14,
-    scallop: 0.05,
+    bulge: 0,
+    scallop: 0.006,
     alpha: 1,
-    rayAlpha: 0.3,
+    rayAlpha: 0.5,
     layer: "behind",
+    rays: [
+      { dAngleDeg: -10.5, lenFrac: 1.198 },
+      { dAngleDeg: -1.7, lenFrac: 1.707 },
+      { dAngleDeg: 11.1, lenFrac: 2.03 },
+      { dAngleDeg: 24.2, lenFrac: 2.265 },
+      { dAngleDeg: 37.5, lenFrac: 2.392 },
+      { dAngleDeg: 50.3, lenFrac: 2.394 },
+      { dAngleDeg: 61.9, lenFrac: 2.203 },
+    ],
   },
 };
 
 export const ANAL_FIN: FinSpec = {
-  uRoot: 0.74,
+  uRoot: 0.64,
+  uEnd: 0.77,
+  rayCount: 9,
   side: "bottom",
   sink: 6,
-  axisDeg: 32,
+  axisDeg: 46,
   ref: "H",
-  rays: [
-    {
-      dAngleDeg: 123.695,
-      lenFrac: 0.461,
-    },
-    {
-      dAngleDeg: 3.514,
-      lenFrac: 1.059,
-    },
-    {
-      dAngleDeg: 0.51,
-      lenFrac: 0.459,
-    },
-    {
-      dAngleDeg: 84.55,
-      lenFrac: 0.215,
-    },
-  ],
-  bulge: 0.16,
-  scallop: 0.02,
+  bulge: 0,
+  scallop: 0.008,
   alpha: 0.95,
-  rayAlpha: 0.28,
+  rayAlpha: 0.45,
   layer: "behind",
+  rays: [
+    { dAngleDeg: 14.8, lenFrac: 0.723 },
+    { dAngleDeg: 4, lenFrac: 1.046 },
+    { dAngleDeg: -8.8, lenFrac: 1.227 },
+    { dAngleDeg: -23.4, lenFrac: 1.204 },
+    { dAngleDeg: -37.5, lenFrac: 1.064 },
+  ],
 };
 
 export const PELVIC_NEAR_FIN: FinSpec = {
-  uRoot: 0.44,
+  uRoot: 0.4,
+  uEnd: 0.47,
+  rayCount: 7,
   side: "bottom",
   sink: 4,
-  axisDeg: 80,
+  axisDeg: 58,
   ref: "H",
-  rays: [
-    {
-      dAngleDeg: -34.344,
-      lenFrac: 0.485,
-    },
-    {
-      dAngleDeg: -27.382,
-      lenFrac: 0.849,
-    },
-    {
-      dAngleDeg: 15.122,
-      lenFrac: 0.582,
-    },
-    {
-      dAngleDeg: 52.732,
-      lenFrac: 0.197,
-    },
-  ],
-  bulge: 0.2,
-  scallop: 0.02,
+  bulge: 0.1,
+  scallop: 0.008,
   alpha: 0.95,
-  rayAlpha: 0.26,
+  rayAlpha: 0.45,
   layer: "behind",
+  rays: [
+    { dAngleDeg: 7, lenFrac: 0.536 },
+    { dAngleDeg: -2.1, lenFrac: 0.844 },
+    { dAngleDeg: -15.4, lenFrac: 0.952 },
+    { dAngleDeg: -30.6, lenFrac: 0.811 },
+  ],
 };
 
 export const PELVIC_FAR_FIN: FinSpec = {
-  uRoot: 0.42,
+  uRoot: 0.38,
+  uEnd: 0.44,
+  rayCount: 6,
   side: "bottom",
   sink: 4,
-  axisDeg: 80,
+  axisDeg: 62,
   ref: "H",
-  rays: [
-    {
-      dAngleDeg: 18.055,
-      lenFrac: 0.433,
-    },
-    {
-      dAngleDeg: 62.589,
-      lenFrac: 0.529,
-    },
-    {
-      dAngleDeg: 94.092,
-      lenFrac: 0.371,
-    },
-    {
-      dAngleDeg: 110.604,
-      lenFrac: 0.139,
-    },
-  ],
-  bulge: 0.2,
-  scallop: 0.02,
-  alpha: 0.45,
-  rayAlpha: 0.2,
+  bulge: 0.1,
+  scallop: 0.008,
+  alpha: 0.6,
+  rayAlpha: 0.35,
   layer: "behind",
+  rays: [
+    { dAngleDeg: 10.5, lenFrac: 0.468 },
+    { dAngleDeg: 0.6, lenFrac: 0.693 },
+    { dAngleDeg: -14.5, lenFrac: 0.747 },
+    { dAngleDeg: -35.3, lenFrac: 0.608 },
+  ],
 };
 
 export const PECTORAL_NEAR_FIN: FinSpec = {
-  uRoot: 0.3,
+  uRoot: 0.29,
+  flankY: 0.3,
+  rootSpread: 5,
+  rayCount: 10,
   side: "flank",
-  flankY: 0.6,
   sink: 0,
-  axisDeg: 66,
+  axisDeg: 14,
   ref: "H",
-  rays: [
-    {
-      dAngleDeg: -84.128,
-      lenFrac: 0.343,
-    },
-    {
-      dAngleDeg: -89.485,
-      lenFrac: 0.885,
-    },
-    {
-      dAngleDeg: -65.577,
-      lenFrac: 0.9,
-    },
-    {
-      dAngleDeg: -46.817,
-      lenFrac: 0.826,
-    },
-  ],
-  bulge: 0.14,
-  scallop: 0.02,
-  alpha: 0.62,
-  rayAlpha: 0.24,
+  bulge: 0.1,
+  scallop: 0.008,
+  alpha: 0.8,
+  rayAlpha: 0.45,
   layer: "front",
+  rays: [
+    { dAngleDeg: -25.3, lenFrac: 0.588 },
+    { dAngleDeg: -8.8, lenFrac: 0.85 },
+    { dAngleDeg: 4.4, lenFrac: 0.973 },
+    { dAngleDeg: 21, lenFrac: 0.939 },
+    { dAngleDeg: 35.4, lenFrac: 0.709 },
+  ],
 };
 
 export const PECTORAL_FAR_FIN: FinSpec = {
-  uRoot: 0.3,
-  side: "flank",
+  uRoot: 0.27,
   flankY: 0.72,
+  rootSpread: 0,
+  sweep: 0.15,
+  rayCount: 6,
+  side: "flank",
   sink: 0,
-  axisDeg: 58,
+  axisDeg: 66,
   ref: "H",
-  rays: [
-    {
-      dAngleDeg: 32.32,
-      lenFrac: 0.274,
-    },
-    {
-      dAngleDeg: 52.853,
-      lenFrac: 0.199,
-    },
-    {
-      dAngleDeg: 57.553,
-      lenFrac: 0.164,
-    },
-    {
-      dAngleDeg: 48.664,
-      lenFrac: 0.115,
-    },
-  ],
-  bulge: 0.14,
-  scallop: 0.02,
-  alpha: 0.3,
-  rayAlpha: 0.18,
+  bulge: 0.1,
+  scallop: 0.008,
+  alpha: 0.4,
+  rayAlpha: 0.3,
   layer: "behind",
+  rays: [
+    { dAngleDeg: 5.6, lenFrac: 0.501 },
+    { dAngleDeg: -5.5, lenFrac: 0.719 },
+    { dAngleDeg: -19.1, lenFrac: 0.792 },
+    { dAngleDeg: -37.5, lenFrac: 0.626 },
+  ],
 };
 
 export const CAUDAL_FIN: Record<TailId, FinSpec> = {
   round: {
     uRoot: 0.965,
+    rootSpread: 13,
+    rayCount: 19,
+    sweep: 0.4,
     side: "rear",
     sink: 0,
     axisDeg: 0,
     ref: "L",
-    rays: [
-      {
-        dAngleDeg: -59.225,
-        lenFrac: 0.165,
-      },
-      {
-        dAngleDeg: -36.261,
-        lenFrac: 0.33,
-      },
-      {
-        dAngleDeg: -14.533,
-        lenFrac: 0.422,
-      },
-      {
-        dAngleDeg: 17.413,
-        lenFrac: 0.43,
-      },
-      {
-        dAngleDeg: 37.978,
-        lenFrac: 0.34,
-      },
-      {
-        dAngleDeg: 61.249,
-        lenFrac: 0.192,
-      },
-    ],
-    bulge: 0.2,
-    scallop: 0.02,
+    bulge: 0,
+    scallop: 0.005,
     alpha: 1,
-    rayAlpha: 0.32,
+    rayAlpha: 0.5,
     layer: "behind",
+    rays: [
+      { dAngleDeg: -52.6, lenFrac: 0.206 },
+      { dAngleDeg: -42.6, lenFrac: 0.327 },
+      { dAngleDeg: -29.6, lenFrac: 0.409 },
+      { dAngleDeg: -14.9, lenFrac: 0.448 },
+      { dAngleDeg: 0, lenFrac: 0.462 },
+      { dAngleDeg: 14.9, lenFrac: 0.448 },
+      { dAngleDeg: 29.6, lenFrac: 0.409 },
+      { dAngleDeg: 42.6, lenFrac: 0.327 },
+      { dAngleDeg: 52.6, lenFrac: 0.206 },
+    ],
   },
-  // A real fork: strongly concave (negative bulge) on the middle segments,
-  // gently convex at the shoulders — the shape a "function of u" body
-  // profile cannot express (see this file's header).
-  //
-  // Rays are the original table x1.5 ("update 2d fish v2" plan Part D —
-  // dramatic flowing lobes toward the reference image), angles unchanged.
-  // A larger multiplier measurably pushed `scripts/verify-aquarium.ts`'s
-  // combined injectivity/padding budget (spine.ts, shared with Parts B/C's
-  // fin-secondary and turn-bend terms) past its margin; re-run that sweep
-  // before raising this further, don't just eyeball the preview.
+  // Two long trailing lobes with a deep, smooth crescent between them.
   lyretail: {
     uRoot: 0.965,
+    rootSpread: 13,
+    rayCount: 25,
+    sweep: 0.4,
     side: "rear",
     sink: 1,
     axisDeg: 0,
     ref: "L",
-    rays: [
-      {
-        dAngleDeg: -63.946,
-        lenFrac: 0.107,
-      },
-      {
-        dAngleDeg: -51.919,
-        lenFrac: 0.238,
-      },
-      {
-        dAngleDeg: -23.721,
-        lenFrac: 0.837,
-      },
-      {
-        dAngleDeg: -28.761,
-        lenFrac: 0.484,
-      },
-      {
-        dAngleDeg: -12.949,
-        lenFrac: 0.333,
-      },
-      {
-        dAngleDeg: 18.66,
-        lenFrac: 0.349,
-      },
-      {
-        dAngleDeg: 30.611,
-        lenFrac: 0.5,
-      },
-      {
-        dAngleDeg: 25.162,
-        lenFrac: 0.854,
-      },
-      {
-        dAngleDeg: 53.209,
-        lenFrac: 0.267,
-      },
-      {
-        dAngleDeg: 64.262,
-        lenFrac: 0.143,
-      },
-    ],
-    bulge: [0.12, 0.12, 0.22, -0.12, -0.14, -0.08, 0.12, 0.14, 0.1],
-    scallop: 0.03,
-    alpha: 1.1,
-    rayAlpha: 0.32,
+    bulge: 0,
+    scallop: 0.004,
+    alpha: 1,
+    rayAlpha: 0.5,
     layer: "behind",
+    rays: [
+      { dAngleDeg: -50.5, lenFrac: 0.212 },
+      { dAngleDeg: -39.1, lenFrac: 0.396 },
+      { dAngleDeg: -33.2, lenFrac: 0.597 },
+      { dAngleDeg: -29.7, lenFrac: 0.797 },
+      { dAngleDeg: -26.6, lenFrac: 0.946 },
+      { dAngleDeg: -25.9, lenFrac: 0.748 },
+      { dAngleDeg: -22.2, lenFrac: 0.561 },
+      { dAngleDeg: -12.5, lenFrac: 0.443 },
+      { dAngleDeg: 0, lenFrac: 0.404 },
+      { dAngleDeg: 12.5, lenFrac: 0.443 },
+      { dAngleDeg: 22.2, lenFrac: 0.561 },
+      { dAngleDeg: 25.9, lenFrac: 0.748 },
+      { dAngleDeg: 26.6, lenFrac: 0.946 },
+      { dAngleDeg: 29.7, lenFrac: 0.797 },
+      { dAngleDeg: 33.2, lenFrac: 0.597 },
+      { dAngleDeg: 39.1, lenFrac: 0.396 },
+      { dAngleDeg: 50.5, lenFrac: 0.212 },
+    ],
   },
 };

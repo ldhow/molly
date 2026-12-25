@@ -24,12 +24,6 @@ function getNotifications(): NotificationsModule | null {
   return notificationsModule;
 }
 
-/**
- * Only this feature schedules notifications, so ids can live at module level;
- * after an app kill they're lost, but terminal states cancel everything anyway.
- */
-let dyingNotificationId: string | null = null;
-
 export function configureNotificationHandler() {
   try {
     const Notifications = getNotifications();
@@ -98,7 +92,7 @@ export async function scheduleDyingNotification(noun: string) {
   try {
     const Notifications = getNotifications();
     if (!Notifications) return;
-    dyingNotificationId = await Notifications.scheduleNotificationAsync({
+    await Notifications.scheduleNotificationAsync({
       content: {
         title: NOTIFICATION_COPY.dyingTitle(noun),
         body: NOTIFICATION_COPY.dyingBody,
@@ -111,30 +105,21 @@ export async function scheduleDyingNotification(noun: string) {
       },
     });
   } catch {
-    dyingNotificationId = null;
+    // best-effort
   }
 }
 
-export async function cancelDyingNotification() {
-  if (!dyingNotificationId) return;
-  const id = dyingNotificationId;
-  dyingNotificationId = null;
-  try {
-    const Notifications = getNotifications();
-    if (!Notifications) return;
-    await Notifications.cancelScheduledNotificationAsync(id);
-  } catch {
-    // already fired or unavailable
-  }
-}
-
-/** Terminal states: wipe everything this app ever scheduled. */
+/**
+ * Drops what is scheduled and what is already in the tray: a "gasping" warning
+ * is wrong the moment the user is back. Only this feature sends notifications,
+ * so clearing all of them is safe.
+ */
 export async function cancelAllSessionNotifications() {
-  dyingNotificationId = null;
   try {
     const Notifications = getNotifications();
     if (!Notifications) return;
     await Notifications.cancelAllScheduledNotificationsAsync();
+    await Notifications.dismissAllNotificationsAsync();
   } catch {
     // best-effort
   }

@@ -1,10 +1,10 @@
 import type { Rarity, RarityTier } from "./types";
 
 export const RARITY_COLORS: Record<RarityTier, string> = {
-  common: "#9aa3ad",
-  uncommon: "#39d98a",
-  rare: "#37b6ff",
-  epic: "#a06cf5",
+  common: "#b9c6c9",
+  uncommon: "#7fdca4",
+  rare: "#7ccbff",
+  epic: "#c8a8ff",
   legendary: "#ffc857",
 };
 

@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 
 import { db } from "@/db/client";
-import { decorItems, sessions, type DecorItemRow } from "@/db/schema";
+import { coinGrants, decorItems, sessions, type DecorItemRow } from "@/db/schema";
 import { autoPlaceXFraction } from "@/shared/decor/auto-place";
 import { getDecorDef } from "@/shared/decor/catalog";
 import { coinBalance } from "@/shared/economy/coins";
@@ -70,12 +70,13 @@ export function useBuyDecorMutation() {
       await yieldToUI();
       let inserted = false;
       await db.transaction(async (tx) => {
-        const [rows, items] = await Promise.all([
+        const [rows, items, grants] = await Promise.all([
           tx.select().from(sessions),
           tx.select().from(decorItems),
+          tx.select().from(coinGrants),
         ]);
         const def = getDecorDef(row.itemId);
-        if (!def || coinBalance(rows, items) < def.price) return;
+        if (!def || coinBalance(rows, items, grants) < def.price) return;
         await tx.insert(decorItems).values(row);
         inserted = true;
       });

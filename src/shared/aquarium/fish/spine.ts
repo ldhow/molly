@@ -274,6 +274,84 @@ export function finSecondaryMaxDisplacement(pivot: FinPivot, amp: number, sample
   return maxAbs;
 }
 
+// ---------------------------------------------------------------------------
+// Membrane motion — applied between the base spine warp and the fin rotations.
+//
+// The spine warp alone moves the fish as one stiff sheet. Two things a real
+// fish shows side-on are missing from it: soft fins ripple late behind the
+// stroke, and the tail gets visibly SHORTER as it sweeps toward or away from
+// the viewer (its real motion is through the screen, not up and down it).
+// ---------------------------------------------------------------------------
+
+export interface MembraneParams {
+  /** Where the tail fin starts, and its length. */
+  tailX: number;
+  tailLen: number;
+  /** Tail foreshortening this frame, 0..`TAIL_SQUASH_MAX`. */
+  squash: number;
+  /** Back and belly edges of the body; fin rows start beyond them. */
+  topEdge: number;
+  bottomEdge: number;
+  /** Ripple amplitude this frame, local units. */
+  flutter: number;
+}
+
+/** Fraction of its length the tail tip loses at mid-sweep. */
+export const TAIL_SQUASH_MAX = 0.13;
+export const FIN_FLUTTER_MAX = 1.9;
+/** Ripple waves along the bake — shorter than the body wave, so fins look soft. */
+export const FLUTTER_K = 11;
+/** Distance past the body edge at which the ripple reaches full strength. */
+const FLUTTER_RAMP = 26;
+
+/**
+ * Warped-space point -> source point. Fins above and below the body shear
+ * along x (they fan and gather), the tail ripples across n. Identity on the
+ * body itself. `core/sksl/warp.ts` carries the SkSL twin.
+ */
+export function membraneOffset(
+  x: number,
+  n: number,
+  m: MembraneParams,
+  spine: SpineParams,
+): { x: number; n: number } {
+  const u = (x - spine.boundsX) / spine.boundsWidth;
+  const wave = spine.phase - FLUTTER_K * u;
+  const t = Math.max(0, Math.min(1, (x - m.tailX) / m.tailLen));
+  const away = Math.max(m.topEdge - n, n - m.bottomEdge) / FLUTTER_RAMP;
+  // The tail has its own ripple; fade the fin rows out where it takes over.
+  const w = smoothstep(0, 1, away) * (1 - t);
+  return {
+    x: x + m.flutter * w * Math.sin(wave + n * 0.05) + m.squash * m.tailLen * t * t,
+    n: n + m.flutter * t * t * Math.sin(wave),
+  };
+}
+
+/** Smallest Jacobian determinant of `membraneOffset` over the bake — folds at <= 0. */
+export function membraneInjectivityBudget(
+  m: MembraneParams,
+  spine: SpineParams,
+  nMax: number,
+  samples = 40,
+): number {
+  const h = 0.05;
+  let worst = Infinity;
+  for (let i = 0; i <= samples; i++) {
+    for (let j = 0; j <= samples; j++) {
+      const x = spine.boundsX + (spine.boundsWidth * i) / samples;
+      const n = -nMax + (2 * nMax * j) / samples;
+      const p = membraneOffset(x, n, m, spine);
+      const px = membraneOffset(x + h, n, m, spine);
+      const pn = membraneOffset(x, n + h, m, spine);
+      worst = Math.min(
+        worst,
+        ((px.x - p.x) * (pn.n - p.n) - (pn.x - p.x) * (px.n - p.n)) / (h * h),
+      );
+    }
+  }
+  return worst;
+}
+
 /**
  * How far the forward map can push a point beyond the source bounds, so the
  * caller can pad the draw rect enough that `tx="decal" ty="decal"` never

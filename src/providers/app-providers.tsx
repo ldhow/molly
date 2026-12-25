@@ -1,31 +1,21 @@
 // Composes every app-wide provider, and — the part that matters for the
 // architecture — is the ONE place where the notifier port is bound to a
 // concrete mechanism.
-//
-// Replace the body of `appNotifier` with whatever the product wants. Nothing
-// else in the codebase changes when you do.
 
 import { focusManager, QueryClientProvider } from "@tanstack/react-query";
 import { useEffect, type PropsWithChildren } from "react";
 import { AppState, type AppStateStatus } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 
+import { ToastHost } from "@/shared/components/toast-host";
 import { setNotifier, type NotifierFn } from "@/shared/lib/notifier";
+import { useToastStore } from "@/shared/store/toast-store";
 
 import { queryClient } from "./query-client";
 
-// ---------------------------------------------------------------------------
-// Bind the port. Intentionally inert for now: outcomes are routed here and
-// dropped (dev builds still log via the notifier's dev logger). Swap in a
-// snackbar/Alert adapter here when the product wants visible feedback.
-// ---------------------------------------------------------------------------
-const appNotifier: NotifierFn = ({ level, message, error }) => {
-  if (level === "error" && error) {
-    // Wire crash reporting here (Sentry.captureException, etc.) — this fires
-    // for every failure in the app.
-  }
-  void message;
-};
+// Bind the port: the user hears about failures, and about successes that asked
+// to be announced through `meta.successMessage`.
+const appNotifier: NotifierFn = ({ message }) => useToastStore.getState().show(message);
 
 setNotifier(appNotifier);
 
@@ -47,7 +37,10 @@ export function AppProviders({ children }: PropsWithChildren) {
 
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
-      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+      <QueryClientProvider client={queryClient}>
+        {children}
+        <ToastHost />
+      </QueryClientProvider>
     </GestureHandlerRootView>
   );
 }

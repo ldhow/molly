@@ -1,6 +1,8 @@
 import { Pressable, StyleSheet, Text, View } from "react-native";
 
-import { palette, radius, spacing } from "@/shared/constants/theme";
+import { Icon, type IconName } from "@/shared/components/icon";
+import { IconButton } from "@/shared/components/icon-button";
+import { fonts, palette, radius, spacing } from "@/shared/constants/theme";
 import type { DecorItemDef, DecorLayer } from "@/shared/decor/types";
 
 import { MAX_X_FRACTION, MIN_X_FRACTION, POSITION_STEP, SCALE_STEP } from "../constants";
@@ -25,12 +27,12 @@ interface Props {
 }
 
 const LAYER_LABEL: Record<DecorLayer, string> = {
-  back: "Back",
-  backMid: "Back+",
-  mid: "Mid",
-  frontMid: "Mid+",
-  front: "Front",
-  frontMost: "Front+",
+  back: "1 of 6",
+  backMid: "2 of 6",
+  mid: "3 of 6",
+  frontMid: "4 of 6",
+  front: "5 of 6",
+  frontMost: "6 of 6",
 };
 
 /** Canonical depth order, farthest to nearest — matches `SceneLayer`'s draw
@@ -81,136 +83,128 @@ export function PlacementToolbar({
   return (
     <View style={styles.card}>
       <Text style={styles.name}>{def.name}</Text>
-
-      {def.layers.length > 1 ? (
-        <View style={styles.row}>
-          <Text style={styles.label}>Depth</Text>
-          <View style={styles.stepper}>
-            <Pressable
-              style={styles.stepButton}
-              onPress={() => onChange({ ...state, layer: stepLayer(state.layer, def.layers, -1) })}
-            >
-              <Text style={styles.stepButtonText}>◀</Text>
-            </Pressable>
-            <Text style={[styles.stepValue, styles.stepValueWide]}>{LAYER_LABEL[state.layer]}</Text>
-            <Pressable
-              style={styles.stepButton}
-              onPress={() => onChange({ ...state, layer: stepLayer(state.layer, def.layers, 1) })}
-            >
-              <Text style={styles.stepButtonText}>▶</Text>
-            </Pressable>
-          </View>
-        </View>
-      ) : null}
-
-      <View style={styles.row}>
-        <Text style={styles.label}>Position</Text>
-        <View style={styles.stepper}>
-          <Pressable style={styles.stepButton} onPress={() => move(-POSITION_STEP)}>
-            <Text style={styles.stepButtonText}>◀</Text>
-          </Pressable>
-          <Text style={styles.stepValue}>{Math.round(state.xFraction * 100)}%</Text>
-          <Pressable style={styles.stepButton} onPress={() => move(POSITION_STEP)}>
-            <Text style={styles.stepButtonText}>▶</Text>
-          </Pressable>
-        </View>
+      <View style={styles.steppers}>
+        {def.layers.length > 1 ? (
+          <Stepper
+            label="Depth"
+            value={LAYER_LABEL[state.layer]}
+            hints={["Move farther away", "Move closer"]}
+            onStep={(d) => onChange({ ...state, layer: stepLayer(state.layer, def.layers, d) })}
+          />
+        ) : null}
+        <Stepper
+          label="Position"
+          value={`${Math.round(state.xFraction * 100)}%`}
+          hints={["Move left", "Move right"]}
+          onStep={(d) => move(d * POSITION_STEP)}
+        />
+        <Stepper
+          label="Size"
+          value={`${Math.round((state.scale / def.defaultScale) * 100)}%`}
+          hints={["Make smaller", "Make bigger"]}
+          onStep={(d) => rescale(d * SCALE_STEP)}
+        />
       </View>
-
       <View style={styles.row}>
-        <Text style={styles.label}>Size</Text>
-        <View style={styles.stepper}>
-          <Pressable style={styles.stepButton} onPress={() => rescale(-SCALE_STEP)}>
-            <Text style={styles.stepButtonText}>−</Text>
-          </Pressable>
-          <Text style={styles.stepValue}>{state.scale.toFixed(2)}×</Text>
-          <Pressable style={styles.stepButton} onPress={() => rescale(SCALE_STEP)}>
-            <Text style={styles.stepButtonText}>+</Text>
-          </Pressable>
-        </View>
-      </View>
-
-      <View style={styles.row}>
-        <Pressable
-          style={[styles.toggle, state.mirror && styles.toggleActive]}
+        <Chip
+          label="Flip"
+          selected={state.mirror}
           onPress={() => onChange({ ...state, mirror: !state.mirror })}
-        >
-          <Text style={styles.toggleText}>Flip</Text>
-        </Pressable>
-        <Pressable style={styles.toggle} onPress={() => reorder(-1)}>
-          <Text style={styles.toggleText}>Send back</Text>
-        </Pressable>
-        <Pressable style={styles.toggle} onPress={() => reorder(1)}>
-          <Text style={styles.toggleText}>Bring forward</Text>
-        </Pressable>
+        />
+        <Chip label="Behind" onPress={() => reorder(-1)} />
+        <Chip label="In front" onPress={() => reorder(1)} />
       </View>
-
       <View style={styles.row}>
-        <Pressable style={styles.putAway} onPress={onPutAway}>
-          <Text style={styles.putAwayText}>Put away</Text>
-        </Pressable>
-        <Pressable style={styles.sell} onPress={onResell}>
-          <Text style={styles.sellText}>Sell for 🪙 {resalePrice}</Text>
-        </Pressable>
+        <Chip label="Put away" onPress={onPutAway} />
+        <Chip label={`Sell for ${resalePrice}`} icon="coin" onPress={onResell} />
       </View>
     </View>
+  );
+}
+
+function Stepper({
+  label,
+  value,
+  hints,
+  onStep,
+}: {
+  label: string;
+  value: string;
+  hints: [string, string];
+  onStep: (direction: -1 | 1) => void;
+}) {
+  return (
+    <View style={styles.row}>
+      <Text style={styles.label}>{label}</Text>
+      <IconButton icon="back" accessibilityLabel={hints[0]} onPress={() => onStep(-1)} />
+      <Text style={styles.value}>{value}</Text>
+      <IconButton icon="chevron" accessibilityLabel={hints[1]} onPress={() => onStep(1)} />
+    </View>
+  );
+}
+
+function Chip({
+  label,
+  icon,
+  selected,
+  onPress,
+}: {
+  label: string;
+  icon?: IconName;
+  selected?: boolean;
+  onPress: () => void;
+}) {
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityState={{ selected: !!selected }}
+      style={({ pressed }) => [
+        styles.chip,
+        selected && styles.chipSelected,
+        pressed && styles.pressed,
+      ]}
+    >
+      {icon ? <Icon name={icon} size={18} /> : null}
+      <Text style={[styles.chipText, selected && styles.chipTextSelected]} numberOfLines={1}>
+        {label}
+      </Text>
+    </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
   card: {
     backgroundColor: palette.surface,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: palette.border,
+    borderRadius: radius.lg,
+    borderCurve: "continuous",
     padding: spacing.md,
     gap: spacing.sm,
   },
-  name: { color: palette.text, fontSize: 15, fontWeight: "700" },
-  row: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: spacing.sm,
+  name: { color: palette.text, fontFamily: fonts.display, fontSize: 18, lineHeight: 26 },
+  steppers: { marginVertical: -spacing.xs },
+  row: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
+  label: { flex: 1, color: palette.textDim, fontSize: 15 },
+  value: {
+    color: palette.text,
+    fontSize: 15,
+    fontWeight: "600",
+    width: 64,
+    textAlign: "center",
+    fontVariant: ["tabular-nums"],
   },
-  label: { color: palette.textDim, fontSize: 12, fontWeight: "600" },
-  stepper: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
-  stepButton: {
-    width: 28,
-    height: 28,
-    borderRadius: radius.pill,
-    borderWidth: 1,
-    borderColor: palette.border,
+  chip: {
+    flex: 1,
+    flexDirection: "row",
+    gap: 6,
+    height: 44,
     alignItems: "center",
     justifyContent: "center",
-  },
-  stepButtonText: { color: palette.text, fontSize: 14, fontWeight: "700" },
-  stepValue: {
-    color: palette.text,
-    fontSize: 13,
-    fontWeight: "600",
-    width: 44,
-    textAlign: "center",
-  },
-  stepValueWide: { width: 56 },
-  toggle: {
-    flex: 1,
-    borderWidth: 1,
-    borderColor: palette.border,
     borderRadius: radius.pill,
-    paddingVertical: spacing.xs,
-    alignItems: "center",
+    backgroundColor: palette.surfaceAlt,
   },
-  toggleActive: { backgroundColor: palette.accentDark, borderColor: palette.accent },
-  toggleText: { color: palette.textDim, fontSize: 11, fontWeight: "600" },
-  putAway: { flex: 1, alignItems: "center", paddingVertical: spacing.xs },
-  putAwayText: { color: palette.danger, fontSize: 12, fontWeight: "700" },
-  sell: {
-    flex: 1,
-    alignItems: "center",
-    paddingVertical: spacing.xs,
-    borderWidth: 1,
-    borderColor: palette.border,
-    borderRadius: radius.pill,
-  },
-  sellText: { color: palette.warning, fontSize: 12, fontWeight: "700" },
+  chipSelected: { backgroundColor: palette.text },
+  chipText: { color: palette.text, fontSize: 14, fontWeight: "600" },
+  chipTextSelected: { color: palette.bg },
+  pressed: { opacity: 0.6 },
 });

@@ -1,29 +1,38 @@
+import { Baloo2_600SemiBold } from "@expo-google-fonts/baloo-2/600SemiBold";
+import { Baloo2_700Bold } from "@expo-google-fonts/baloo-2/700Bold";
+import { Baloo2_800ExtraBold } from "@expo-google-fonts/baloo-2/800ExtraBold";
 import { useMigrations } from "drizzle-orm/expo-sqlite/migrator";
+import { useFonts } from "expo-font";
 import { Stack } from "expo-router";
+import * as SplashScreen from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
-import { StyleSheet, Text, View } from "react-native";
+import { useEffect } from "react";
 
 import { db } from "@/db/client";
 import migrations from "@/db/migrations/migrations";
 import { SessionRuntime } from "@/features/session";
 import { AppProviders } from "@/providers/app-providers";
-import { palette, spacing } from "@/shared/constants/theme";
+import { FatalError } from "@/shared/components/fatal-error";
+import { palette } from "@/shared/constants/theme";
+
+void SplashScreen.preventAutoHideAsync();
 
 export default function RootLayout() {
   const { success, error } = useMigrations(db, migrations);
+  const [fontsLoaded, fontError] = useFonts({
+    Baloo2_600SemiBold,
+    Baloo2_700Bold,
+    Baloo2_800ExtraBold,
+  });
+  // A missing font falls back to the system face; it must never block the app.
+  const ready = !!error || (success && (fontsLoaded || !!fontError));
 
-  if (error) {
-    return (
-      <View style={styles.center}>
-        <Text style={styles.errorTitle}>Something went wrong</Text>
-        <Text style={styles.errorBody}>{error.message}</Text>
-      </View>
-    );
-  }
-  if (!success) {
-    // Migrations run in milliseconds — the splash screen covers this.
-    return <View style={styles.center} />;
-  }
+  useEffect(() => {
+    if (ready) SplashScreen.hide();
+  }, [ready]);
+
+  if (error) return <FatalError message={error.message} />;
+  if (!ready) return null;
 
   return (
     <AppProviders>
@@ -35,27 +44,10 @@ export default function RootLayout() {
         }}
       >
         <Stack.Screen name="(tabs)" />
+        <Stack.Screen name="onboarding" options={{ gestureEnabled: false, animation: "fade" }} />
         <Stack.Screen name="session" options={{ gestureEnabled: false, animation: "fade" }} />
-        <Stack.Screen name="holding-tank" options={{ animation: "slide_from_right" }} />
-        <Stack.Screen name="tank-preview" options={{ animation: "slide_from_right" }} />
-        <Stack.Screen name="decor-store" options={{ animation: "slide_from_right" }} />
-        <Stack.Screen name="sell-fish" options={{ animation: "slide_from_right" }} />
-        <Stack.Screen name="decorate" options={{ animation: "slide_from_right" }} />
       </Stack>
       <StatusBar style="light" />
     </AppProviders>
   );
 }
-
-const styles = StyleSheet.create({
-  center: {
-    flex: 1,
-    backgroundColor: palette.bg,
-    alignItems: "center",
-    justifyContent: "center",
-    padding: spacing.xl,
-    gap: spacing.sm,
-  },
-  errorTitle: { color: palette.text, fontSize: 18, fontWeight: "700" },
-  errorBody: { color: palette.textDim, fontSize: 13, textAlign: "center" },
-});

@@ -1,40 +1,28 @@
-// Turns owned+placed decor into the sprite theme `AquariumCanvas` composes —
-// the seam between "rows in a table" and "a scene". Deliberately takes plain
-// `PlacedDecor` objects rather than `DecorItemRow`s so this stays DB-free and
-// Node-runnable (mirrors how `scene/compose-sprites.ts` itself has no DB
-// dependency).
+// Turns owned+placed decor into the scene theme `AquariumCanvas` draws on top
+// of its base scene. Takes plain `PlacedDecor` objects rather than DB rows so
+// it stays runnable from Node tooling.
 
-import type { SpritePlacement, SpriteSceneTheme } from "@/shared/aquarium";
+import type { Placement, SceneTheme } from "@/shared/aquarium";
 
 import { getDecorDef } from "./catalog";
 import type { PlacedDecor } from "./types";
 
-/** Swim lanes are inert at runtime today (`AquariumCanvas` never reads
- *  `swimLaneRects`) — a placeholder centre lane keeps the shape consistent
- *  with the authored theme in case that changes later. */
-const DEFAULT_SWIM_LANES = [{ xFraction: [0.32, 0.72] as [number, number] }];
-
-export function scapeFromItems(items: readonly PlacedDecor[]): SpriteSceneTheme {
-  const placements: SpritePlacement[] = [];
+export function scapeFromItems(items: readonly PlacedDecor[]): SceneTheme {
+  const placements: Placement[] = [];
   for (const item of items) {
-    // A retired sprite id (removed from SCENE_SPRITES after being sold)
-    // orphans the row rather than crashing the render — same "skip rather
-    // than throw" contract `compose-sprites.ts` applies to an unknown id.
+    // A retired item id orphans its row rather than crashing the render.
     const def = getDecorDef(item.itemId);
     if (!def) continue;
     placements.push({
       id: item.id,
-      spriteId: item.itemId,
+      species: def.art.species,
+      seed: def.art.seed,
       layer: item.layer,
       xFraction: item.xFraction,
-      scale: item.scale,
+      scale: item.scale * def.art.scale,
       mirror: item.mirror,
       maxHeightFraction: def.maxHeightFraction,
     });
   }
-  return {
-    name: "user-scape",
-    placements,
-    swimLanes: DEFAULT_SWIM_LANES,
-  };
+  return { name: "user-scape", placements, swimLanes: [] };
 }

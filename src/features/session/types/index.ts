@@ -11,6 +11,10 @@ interface ActiveSessionBase {
   startedAt: number;
   /** epoch ms of the moment the app left the foreground, null while active. */
   backgroundedAt: number | null;
+  /** epoch ms the phone was locked while this session was away; null otherwise. */
+  lockedAt?: number | null;
+  /** epoch ms the user got past the lock screen again (Android only). */
+  unlockedAt?: number | null;
 }
 
 /** Chosen color. Body/tail/dorsal are rolled only at completion. */
@@ -43,6 +47,7 @@ export type RolledCreature =
   | { speciesId: Exclude<SpeciesId, "molly">; variant: string };
 
 interface SessionResultBase {
+  sessionId: string;
   plannedMinutes: number;
   outcome: SessionOutcome;
   endedAt: number;
@@ -65,4 +70,11 @@ export interface CreatureSessionResult extends SessionResultBase {
 export type SessionResult = MollySessionResult | CreatureSessionResult;
 
 export type ForegroundJudgment =
-  { kind: "continue"; clearBackgrounded: boolean } | { kind: "completed" } | { kind: "failed" };
+  | {
+      kind: "continue";
+      clearBackgrounded: boolean;
+      /** True when the fish came close to dying, so the UI can say so. */
+      closeCall: boolean;
+    }
+  | { kind: "completed" }
+  | { kind: "failed" };

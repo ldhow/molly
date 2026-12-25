@@ -1,7 +1,9 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 
 import { db } from "@/db/client";
-import { sessions } from "@/db/schema";
+import { coinGrants, sessions } from "@/db/schema";
+import { focusGrant } from "@/shared/economy/grants";
+import { COIN_GRANTS_QUERY_KEY } from "@/shared/hooks/use-coin-grants";
 import { SESSIONS_QUERY_KEY } from "@/shared/hooks/use-sessions-query";
 import { toLocalDate } from "@/shared/lib/dates";
 import { canJoinTank, classifyFish } from "@/shared/lib/tank-membership";
@@ -49,7 +51,17 @@ export function useEndSessionMutation() {
         localDate: toLocalDate(endedAt),
         inTank: canJoinTank(inTank, rolled.speciesId) ? 1 : 0,
       });
+      if (outcome === "completed") {
+        await db
+          .insert(coinGrants)
+          .values(focusGrant(session.id, session.plannedMinutes, endedAt))
+          .onConflictDoNothing();
+      }
     },
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: SESSIONS_QUERY_KEY }),
+    onSuccess: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: SESSIONS_QUERY_KEY }),
+        queryClient.invalidateQueries({ queryKey: COIN_GRANTS_QUERY_KEY }),
+      ]),
   });
 }

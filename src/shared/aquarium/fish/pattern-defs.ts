@@ -25,6 +25,7 @@ import { isGeneratedColorId, resolveRecipe } from "@/shared/fish/generated-breed
 import type { BuiltinColorId, ColorDef, FishPattern, PatternTuning } from "@/shared/fish/types";
 
 import { aquariumPatternOf } from "./generated-pattern";
+import type { InkPattern } from "./ink";
 
 type NonCustomPattern = Exclude<FishPattern, { type: "custom" }>;
 type SpecklePattern = Extract<NonCustomPattern, { type: "speckle" }>;
@@ -62,14 +63,16 @@ export type AquariumPattern =
   | Exclude<NonCustomPattern, { type: "speckle" }>
   | (SpecklePattern & { clustered?: boolean })
   | BandsPattern
-  | BlossomPattern;
+  | BlossomPattern
+  | InkPattern;
 
 export interface AquariumColorDef extends Omit<ColorDef, "pattern"> {
   pattern: AquariumPattern;
 }
 
 interface Override {
-  pattern: AquariumPattern;
+  /** Omit to keep the catalog's own pattern and only re-tone the palette. */
+  pattern?: AquariumPattern;
   palette?: Partial<ColorDef["palette"]>;
 }
 
@@ -78,10 +81,24 @@ interface Override {
 // emits this renderer's pattern vocabulary directly — see `aquariumColorDef`).
 const OVERRIDES: Partial<Record<BuiltinColorId, Override>> = {
   zebra: {
+    // From photos: ragged bars heaviest over the rear half, an inked face, and
+    // black sweeping up the dorsal along its rays. The tail stays nearly white.
     pattern: {
-      type: "stripes",
-      color: "#15181d",
-      style: "clean",
+      type: "ink",
+      marks: [
+        { kind: "bars", color: "#12141a", from: 0.3, to: 0.92, count: 7, width: 0.03, reach: 0.68 },
+        { kind: "mottle", color: "#12141a", u: [0.55, 1], v: [0, 0.35], amount: 0.26 },
+        { kind: "mottle", color: "#12141a", u: [-0.1, 0.24], v: [-0.1, 0.62], amount: 0.5 },
+        { kind: "blot", color: "#12141a", u: 0.42, v: 0.9, ru: 0.05, rv: 0.07 },
+      ],
+      dorsal: {
+        streaks: [
+          { color: "#12141a", t: 0.06, width: 0.05, s: [0, 0.95] },
+          { color: "#12141a", t: 0.42, width: 0.06, s: [0, 0.98] },
+          { color: "#12141a", t: 0.78, width: 0.12, s: [0, 0.98] },
+        ],
+      },
+      caudal: { streaks: [{ color: "#12141a", t: 0.42, width: 0.04, s: [0.05, 0.5] }] },
     },
     // The old all-white placeholder palette was fine only because the
     // 1,726 hand-drawn shapes WERE the fish's entire visual identity — a
@@ -96,16 +113,66 @@ const OVERRIDES: Partial<Record<BuiltinColorId, Override>> = {
   },
   caramelZebra: {
     pattern: {
-      type: "stripes",
-      color: "#241b12",
-      style: "clean",
+      type: "ink",
+      marks: [
+        {
+          kind: "bars",
+          color: "#2b1c0f",
+          from: 0.3,
+          to: 0.94,
+          count: 7,
+          width: 0.028,
+          reach: 0.74,
+        },
+        { kind: "mottle", color: "#2b1c0f", u: [-0.1, 0.22], v: [-0.1, 0.45], amount: 0.26 },
+      ],
+      dorsal: {
+        streaks: [
+          { color: "#2b1c0f", t: 0.3, width: 0.05, s: [0, 0.8] },
+          { color: "#2b1c0f", t: 0.75, width: 0.07, s: [0, 0.85] },
+        ],
+      },
     },
   },
   tiger: {
+    // From photos: gold only on the back and flank, over a pale silvery belly;
+    // coarse black bars that run together along the spine; dark face and tail.
     pattern: {
-      type: "stripes",
-      color: "#1a1208",
-      style: "clean",
+      type: "ink",
+      marks: [
+        {
+          kind: "bars",
+          color: "#17100c",
+          from: 0.29,
+          to: 0.95,
+          count: 6,
+          width: 0.042,
+          reach: 0.8,
+        },
+        { kind: "mottle", color: "#17100c", u: [0.28, 1], v: [-0.1, 0.24], amount: 0.42 },
+        { kind: "mottle", color: "#17100c", u: [-0.1, 0.25], v: [-0.1, 0.72], amount: 0.6 },
+      ],
+      dorsal: {
+        streaks: [
+          { color: "#17100c", t: 0.3, width: 0.07, s: [0, 0.75] },
+          { color: "#17100c", t: 0.56, width: 0.07, s: [0, 0.92] },
+          { color: "#17100c", t: 0.86, width: 0.1, s: [0, 0.98] },
+        ],
+      },
+      caudal: {
+        streaks: [
+          { color: "#1b1420", t: 0.2, width: 0.2, s: [0.12, 1] },
+          { color: "#1b1420", t: 0.52, width: 0.08, s: [0.08, 0.9] },
+          { color: "#1b1420", t: 0.8, width: 0.2, s: [0.12, 1] },
+        ],
+      },
+    },
+    palette: {
+      back: "#c46c0c",
+      mid: "#f0a02a",
+      belly: "#eadfd2",
+      fin: "#dd9a26",
+      finRay: "#6b3a0a",
     },
   },
   sakura: {
@@ -117,8 +184,40 @@ const OVERRIDES: Partial<Record<BuiltinColorId, Override>> = {
       radius: 0.34,
     },
   },
+  // From photos: a clean white fish with a tancho cap — scarlet from snout to
+  // nape, black ink spilled over it — and only a few small blots elsewhere.
+  // No bars: those belong to the zebra.
   sanke: {
-    pattern: { type: "patches", style: "koi", colors: ["#FF0000", "#1c1e24"] },
+    pattern: {
+      type: "ink",
+      marks: [
+        { kind: "cap", color: "#e02416", to: 0.27, reach: 0.66 },
+        { kind: "mottle", color: "#14151b", u: [-0.1, 0.26], v: [-0.1, 0.42], amount: 0.44 },
+        { kind: "blot", color: "#14151b", u: 0.36, v: 0.84, ru: 0.05, rv: 0.08 },
+        { kind: "blot", color: "#14151b", u: 0.64, v: 0.74, ru: 0.05, rv: 0.09 },
+        { kind: "blot", color: "#14151b", u: 0.98, v: 0.42, ru: 0.05, rv: 0.16 },
+      ],
+      dorsal: { specks: { color: "#d8281c", amount: 0.2 } },
+      caudal: { streaks: [{ color: "#14151b", t: 0.44, width: 0.05, s: [0, 0.38] }] },
+    },
+    palette: {
+      back: "#e9ebf0",
+      mid: "#fdfdff",
+      belly: "#ffffff",
+      fin: "#f1f1f5",
+      finRay: "#a9adba",
+    },
+  },
+  // Pure #000 leaves no room for shading, so the body rendered as a hole in
+  // the water. A blue-black reads as black and still shows its form.
+  black: {
+    palette: {
+      back: "#0c0d14",
+      mid: "#191b25",
+      belly: "#41454f",
+      fin: "#12131b",
+      finRay: "#05060a",
+    },
   },
   electricBlue: {
     pattern: { type: "speckle", color: "#8fd8ff", spread: "body", metallic: true, clustered: true },
@@ -149,7 +248,7 @@ export function aquariumColorDef(def: ColorDef): AquariumColorDef {
   if (!override) return def as AquariumColorDef;
   return {
     ...def,
-    pattern: override.pattern,
+    pattern: override.pattern ?? (def.pattern as AquariumPattern),
     palette: override.palette ? { ...def.palette, ...override.palette } : def.palette,
   };
 }

@@ -1,70 +1,84 @@
 import { memo } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 
+import { CreaturePreview } from "@/shared/aquarium/render/creature-preview";
 import { FishPreview } from "@/shared/aquarium/render/fish-preview";
+import { Icon } from "@/shared/components/icon";
+import { RarityTag } from "@/shared/components/rarity-tag";
 import { palette, radius, spacing } from "@/shared/constants/theme";
 import { standardTraits } from "@/shared/fish/catalog";
-import { formatRarity, RARITY_COLORS } from "@/shared/fish/rarity";
-import type { ColorDef } from "@/shared/fish/types";
-import { unlockHint } from "@/shared/fish/unlocks";
-import { durationHint } from "@/shared/lib/roll";
+import type { ColorId, Rarity } from "@/shared/fish/types";
+import type { SpeciesId } from "@/shared/creature/types";
 
-const PREVIEW_W = 128;
-const PREVIEW_H = 72;
+const ART_W = 128;
+const ART_H = 76;
+
+export type CardSubject =
+  | { kind: "molly"; colorId: ColorId }
+  | { kind: "creature"; speciesId: Exclude<SpeciesId, "molly">; variant: string };
 
 type Props = {
-  def: ColorDef;
+  id: string;
+  subject: CardSubject;
+  name: string;
+  rarity: Rarity;
   unlocked: boolean;
+  /** What to do to meet it. Only shown while locked. */
+  hint: string;
   /**
-   * Opens the swim preview. Only wired for unlocked entries — a locked card
-   * shows a silhouette on purpose, and letting it animate would hand over
-   * the shape, the fins and the motion, which is most of what there is to
-   * discover.
+   * Opens the swim preview. Locked cards stay inert on purpose: the shape and
+   * the way it moves are most of what there is to discover.
    */
-  onPress?: () => void;
+  onPress: (id: string) => void;
 };
 
-/**
- * `memo`'d for the same reason as `FishTile`: the preview is a real Skia
- * `Canvas`, and there is one card per colour (dozens). `useUnlocks` rebuilds
- * its `entries` array on every `["sessions"]` write — which the Sell Fish
- * screen triggers from on top of this still-mounted tab — but `def` is a
- * stable `COLOR_DEFS` reference and `unlocked` a boolean, so the whole grid
- * bails out unless a colour genuinely just unlocked.
- */
-export const FishdexCard = memo(function FishdexCard({ def, unlocked, onPress }: Props) {
-  const rarityColor = RARITY_COLORS[def.rarity.tier];
-  const tappable = unlocked && !!onPress;
+/** `memo`'d because every write to the sessions table re-renders this grid. */
+export const FishdexCard = memo(function FishdexCard({
+  id,
+  subject,
+  name,
+  rarity,
+  unlocked,
+  hint,
+  onPress,
+}: Props) {
   return (
     <Pressable
-      style={({ pressed }) => [
-        styles.card,
-        !unlocked && styles.lockedCard,
-        tappable && pressed && styles.pressed,
-      ]}
-      onPress={tappable ? onPress : undefined}
-      disabled={!tappable}
-      accessibilityRole={tappable ? "button" : undefined}
-      accessibilityLabel={tappable ? `See how the ${def.name} molly swims` : undefined}
+      style={({ pressed }) => [styles.card, pressed && styles.pressed]}
+      onPress={() => onPress(id)}
+      disabled={!unlocked}
+      accessibilityRole={unlocked ? "button" : undefined}
+      accessibilityLabel={unlocked ? `${name}. Watch it swim` : `Not met yet. ${hint}`}
     >
-      <View style={styles.canvas}>
-        <FishPreview
-          traits={standardTraits(def.id)}
-          stage="adult"
-          width={PREVIEW_W}
-          height={PREVIEW_H}
-          locked={!unlocked}
-        />
+      <View style={styles.art}>
+        {subject.kind === "molly" ? (
+          <FishPreview
+            traits={standardTraits(subject.colorId)}
+            stage="adult"
+            width={ART_W}
+            height={ART_H}
+            locked={!unlocked}
+          />
+        ) : unlocked ? (
+          <CreaturePreview
+            speciesId={subject.speciesId}
+            variant={subject.variant}
+            width={ART_W}
+            height={ART_H}
+          />
+        ) : (
+          <Icon name="lock" size={28} color={palette.textFaint} />
+        )}
       </View>
-      <Text style={styles.name}>{unlocked ? def.name : "???"}</Text>
-      <Text style={[styles.rarity, { color: rarityColor }]}>{formatRarity(def.rarity)}</Text>
-      <Text style={styles.hint} numberOfLines={3}>
-        {unlocked ? def.description : unlockHint(def.unlock)}
+      <Text style={styles.name} numberOfLines={1}>
+        {unlocked ? name : "Not met yet"}
       </Text>
-      {unlocked && durationHint(def.rarity) ? (
-        <Text style={styles.durationHint}>{durationHint(def.rarity)}</Text>
+      <RarityTag rarity={rarity} />
+      {!unlocked ? (
+        <Text style={styles.hint} numberOfLines={3}>
+          {hint}
+        </Text>
       ) : null}
-      {tappable ? <Text style={styles.tapHint}>Tap to watch it swim</Text> : null}
     </Pressable>
   );
 });
@@ -74,28 +88,13 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: palette.surface,
     borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: palette.border,
-    padding: spacing.md,
+    borderCurve: "continuous",
+    padding: spacing.sm + 4,
     alignItems: "center",
-    gap: spacing.xs,
+    gap: 2,
   },
-  lockedCard: { opacity: 0.75 },
-  pressed: { opacity: 0.7 },
-  canvas: { width: PREVIEW_W, height: PREVIEW_H },
-  name: { color: palette.text, fontSize: 14, fontWeight: "700" },
-  rarity: { fontSize: 10, fontWeight: "800" },
-  hint: {
-    color: palette.textFaint,
-    fontSize: 11,
-    textAlign: "center",
-    lineHeight: 15,
-  },
-  durationHint: {
-    color: palette.textFaint,
-    fontSize: 10,
-    fontWeight: "700",
-    textAlign: "center",
-  },
-  tapHint: { color: palette.accent, fontSize: 10, fontWeight: "700" },
+  pressed: { backgroundColor: palette.surfaceAlt },
+  art: { width: ART_W, height: ART_H, alignItems: "center", justifyContent: "center" },
+  name: { color: palette.text, fontSize: 16, fontWeight: "600" },
+  hint: { color: palette.textDim, fontSize: 13, textAlign: "center", lineHeight: 18 },
 });

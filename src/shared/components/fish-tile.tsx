@@ -2,15 +2,11 @@ import { memo } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 
 import type { SessionRow } from "@/db/schema";
-import { CreaturePreview } from "@/shared/aquarium/render/creature-preview";
-import { FishPreview } from "@/shared/aquarium/render/fish-preview";
 import { palette, radius, spacing } from "@/shared/constants/theme";
-import { getSpeciesDef } from "@/shared/creature/catalog";
-import { resolveCreature } from "@/shared/creature/resolve";
-import { getColorDef } from "@/shared/fish/catalog";
-import { stageForProgress } from "@/shared/fish/life-stage";
-import type { LifeStage } from "@/shared/fish/types";
-import { formatMinutes } from "@/shared/lib/dates";
+import { creatureName } from "@/shared/creature/resolve";
+import { formatDay, formatMinutes } from "@/shared/lib/dates";
+
+import { CreatureThumb } from "./creature-thumb";
 
 const PREVIEW_W = 128;
 const PREVIEW_H = 72;
@@ -41,70 +37,54 @@ interface Props {
  */
 export const FishTile = memo(function FishTile({ row, selected, onPress }: Props) {
   const alive = row.outcome === "completed";
-  const resolved = resolveCreature(row);
-  const stage: LifeStage = alive ? "adult" : stageForProgress(deathProgress(row));
-  const name =
-    resolved.speciesId === "molly"
-      ? getColorDef(resolved.traits.color).name
-      : (getSpeciesDef(resolved.speciesId).variants.find((v) => v.id === resolved.variant)?.name ??
-        getSpeciesDef(resolved.speciesId).name);
+  const name = creatureName(row);
+  // Day-level only, so reading the clock here can't make a tile go stale.
+  const meta = `${formatDay(row.localDate, Date.now())}, ${formatMinutes(row.plannedMinutes)}`;
 
   return (
     <Pressable
-      style={[styles.card, selected && styles.selectedCard]}
+      style={({ pressed }) => [
+        styles.card,
+        selected && styles.selectedCard,
+        pressed && styles.pressed,
+      ]}
       onPress={onPress ? () => onPress(row) : undefined}
       disabled={!onPress}
+      accessibilityRole={onPress ? "button" : undefined}
+      accessibilityLabel={`${name}${alive ? "" : ", didn't survive"}, ${meta}`}
+      accessibilityState={{ selected: !!selected }}
     >
-      <View style={styles.canvas}>
-        {resolved.speciesId === "molly" ? (
-          <FishPreview
-            traits={resolved.traits}
-            stage={stage}
-            width={PREVIEW_W}
-            height={PREVIEW_H}
-          />
-        ) : (
-          <CreaturePreview
-            speciesId={resolved.speciesId}
-            variant={resolved.variant}
-            width={PREVIEW_W}
-            height={PREVIEW_H}
-          />
-        )}
+      <View style={[styles.canvas, !alive && styles.dead]}>
+        <CreatureThumb row={row} width={PREVIEW_W} height={PREVIEW_H} />
       </View>
-      <Text style={styles.name}>{name}</Text>
-      <View style={styles.metaRow}>
-        <Text style={styles.status}>{alive ? "alive" : "dead"}</Text>
-        <Text style={styles.meta}>
-          {row.localDate} · {formatMinutes(row.plannedMinutes)}
-        </Text>
-      </View>
+      <Text style={styles.name} numberOfLines={1}>
+        {name}
+      </Text>
+      <Text style={styles.meta} numberOfLines={1}>
+        {meta}
+      </Text>
+      {!alive ? <Text style={styles.status}>Didn&apos;t survive</Text> : null}
     </Pressable>
   );
 });
-
-/** How far through the planned session the fish got before it died. */
-function deathProgress(row: SessionRow): number {
-  const total = row.plannedMinutes * 60_000;
-  if (total <= 0) return 0;
-  return Math.min(1, Math.max(0, (row.endedAt - row.startedAt) / total));
-}
 
 const styles = StyleSheet.create({
   card: {
     flex: 1,
     backgroundColor: palette.surface,
     borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: palette.border,
-    padding: spacing.md,
+    borderCurve: "continuous",
+    borderWidth: 2,
+    borderColor: "transparent",
+    padding: spacing.sm + 4,
     alignItems: "center",
-    gap: spacing.xs,
+    gap: 2,
   },
   selectedCard: { borderColor: palette.accent },
+  pressed: { opacity: 0.7 },
   canvas: { width: PREVIEW_W, height: PREVIEW_H },
-  name: { color: palette.text, fontSize: 14, fontWeight: "700" },
-  metaRow: { alignItems: "center", gap: 2 },
-  status: { color: palette.textFaint, fontSize: 10, fontWeight: "800", textTransform: "uppercase" },
-  meta: { color: palette.textFaint, fontSize: 11 },
+  dead: { opacity: 0.4 },
+  name: { color: palette.text, fontSize: 16, fontWeight: "600" },
+  meta: { color: palette.textDim, fontSize: 13 },
+  status: { color: palette.danger, fontSize: 13, fontWeight: "600" },
 });

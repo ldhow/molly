@@ -22,6 +22,9 @@ interface SessionStore {
 
   start: (selection: CreatureSelection, plannedMinutes: number) => ActiveSession;
   markBackgrounded: (now: number) => void;
+  /** Records a phone lock/unlock against the running session. */
+  markLocked: (at: number) => void;
+  markUnlocked: (at: number) => void;
   clearBackgrounded: () => void;
   /** Clears the active session and records the result (variant/traits already rolled). */
   finish: (outcome: SessionOutcome, endedAt: number, rolled: RolledCreature) => void;
@@ -53,6 +56,8 @@ export const useSessionStore = create<SessionStore>()(
           plannedMinutes,
           startedAt: Date.now(),
           backgroundedAt: null,
+          lockedAt: null,
+          unlockedAt: null,
         };
         set({ active: session, result: null, graceRecovered: false });
         return session;
@@ -64,10 +69,24 @@ export const useSessionStore = create<SessionStore>()(
         set({ active: { ...active, backgroundedAt: now } });
       },
 
+      markLocked: (at) => {
+        const active = get().active;
+        if (!active) return;
+        set({ active: { ...active, lockedAt: at, unlockedAt: null } });
+      },
+
+      markUnlocked: (at) => {
+        const active = get().active;
+        if (!active || active.lockedAt == null) return;
+        set({ active: { ...active, unlockedAt: at } });
+      },
+
       clearBackgrounded: () => {
         const active = get().active;
         if (!active) return;
-        set({ active: { ...active, backgroundedAt: null } });
+        set({
+          active: { ...active, backgroundedAt: null, lockedAt: null, unlockedAt: null },
+        });
       },
 
       finish: (outcome, endedAt, rolled) => {
@@ -78,6 +97,7 @@ export const useSessionStore = create<SessionStore>()(
           graceRecovered: false,
           result: {
             ...rolled,
+            sessionId: active.id,
             plannedMinutes: active.plannedMinutes,
             outcome,
             endedAt,

@@ -82,3 +82,23 @@ export const decorItems = sqliteTable("decor_items", {
 
 export type DecorItemRow = typeof decorItems.$inferSelect;
 export type NewDecorItemRow = typeof decorItems.$inferInsert;
+
+/**
+ * Coins that came from somewhere other than selling a fish: finishing a
+ * session, or choosing to watch an ad. A ledger like the two tables above, so
+ * the balance stays a sum over rows and never becomes a counter.
+ *
+ * `id` is derived from what earned it (`focus:<sessionId>`, `ad:<sessionId>`,
+ * `daily:<localDate>:<n>`), which makes paying twice for the same thing
+ * impossible: the second insert conflicts and is ignored.
+ */
+export const coinGrants = sqliteTable("coin_grants", {
+  id: text("id").primaryKey(),
+  source: text("source", { enum: ["focus", "sessionAd", "dailyAd"] }).notNull(),
+  amount: integer("amount").notNull(),
+  grantedAt: integer("granted_at").notNull(),
+  localDate: text("local_date").notNull(),
+});
+
+export type CoinGrantRow = typeof coinGrants.$inferSelect;
+export type NewCoinGrantRow = typeof coinGrants.$inferInsert;

@@ -1,8 +1,7 @@
-import { Image } from "expo-image";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 
 import type { DecorItemRow } from "@/db/schema";
-import { SPRITE_SOURCES } from "@/shared/aquarium";
+import { DecorPreview } from "@/shared/components/decor-preview";
 import { palette, radius, spacing } from "@/shared/constants/theme";
 import { getDecorDef } from "@/shared/decor/catalog";
 
@@ -31,20 +30,17 @@ export function InventoryStrip({ items, selectedId, onSelect }: Props) {
           <Pressable
             key={row.id}
             onPress={() => onSelect(row)}
+            accessibilityRole="button"
+            accessibilityLabel={`${def.name}${row.layer === null ? ", not placed" : ""}`}
             style={[styles.tile, selected && styles.tileSelected]}
           >
-            <Image
-              source={SPRITE_SOURCES[def.id]}
-              style={styles.thumb}
-              contentFit="contain"
-              accessibilityLabel={def.name}
-            />
+            <DecorPreview def={def} size={THUMB_SIZE} />
             <Text style={styles.label} numberOfLines={1}>
               {def.name}
             </Text>
             {row.layer === null ? (
               <View style={styles.badge}>
-                <Text style={styles.badgeText}>in bag</Text>
+                <Text style={styles.badgeText}>Not placed</Text>
               </View>
             ) : null}
           </Pressable>
@@ -54,12 +50,12 @@ export function InventoryStrip({ items, selectedId, onSelect }: Props) {
   );
 }
 
-const THUMB_SIZE = 56;
+const THUMB_SIZE = 68;
 
 const styles = StyleSheet.create({
   grid: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
   tile: {
-    width: 84,
+    width: 100,
     alignItems: "center",
     gap: 2,
     padding: spacing.xs,
@@ -68,12 +64,11 @@ const styles = StyleSheet.create({
     borderColor: "transparent",
   },
   tileSelected: { borderColor: palette.accent, backgroundColor: palette.surfaceAlt },
-  thumb: { width: THUMB_SIZE, height: THUMB_SIZE },
-  label: { color: palette.textDim, fontSize: 10, fontWeight: "600" },
+  label: { color: palette.textDim, fontSize: 13, fontWeight: "600" },
   badge: {
-    backgroundColor: palette.accentDark,
+    backgroundColor: palette.surfaceAlt,
     borderRadius: radius.pill,
     paddingHorizontal: spacing.xs,
   },
-  badgeText: { color: palette.text, fontSize: 8, fontWeight: "700" },
+  badgeText: { color: palette.text, fontSize: 12, fontWeight: "600" },
 });

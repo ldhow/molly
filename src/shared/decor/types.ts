@@ -1,17 +1,14 @@
-import type { SpriteId } from "@/shared/aquarium";
+import type { SpeciesId } from "@/shared/aquarium";
 import type { Rarity } from "@/shared/lib/roll";
 
-/**
- * 6 depth tiers, farthest to nearest. "far" is deliberately absent — that
- * band belongs to the backdrop fill (`scene/backdrop-sprites.ts`), never to
- * owned decor. See `scape.ts`. These map 1:1 onto `SceneLayer`'s own tiers
- * (`scene/types.ts`) — `scapeFromItems` passes them straight through.
- */
+/** Where owned decor may stand, farthest to nearest. "far" is absent on purpose — that band is the backdrop's. */
 export type DecorLayer = "back" | "backMid" | "mid" | "frontMid" | "front" | "frontMost";
 
 export interface DecorItemDef {
-  /** The catalogue key IS the `SCENE_SPRITES` key it draws. */
-  id: SpriteId;
+  /** Persisted in `decor_items.item_id` — stable forever. */
+  id: string;
+  /** The drawn piece this item is. `scale` is its base size; the user's own scale multiplies it. */
+  art: { species: SpeciesId; seed: number; scale: number };
   name: string;
   description: string;
   rarity: Rarity;
@@ -20,8 +17,7 @@ export interface DecorItemDef {
   minScale: number;
   defaultScale: number;
   maxScale: number;
-  /** Forwarded to `SpritePlacement.maxHeightFraction` — the landscape-wall
-   *  guard some tall/wide sprites need (see `compose-sprites.ts`). */
+  /** Forwarded to `Placement.maxHeightFraction` — keeps tall pieces from walling off a landscape tank. */
   maxHeightFraction?: number;
   category: "hardscape" | "plant" | "accent";
 }
@@ -35,7 +31,7 @@ export interface DecorItemDef {
  */
 export interface PlacedDecor {
   id: string;
-  itemId: SpriteId;
+  itemId: string;
   layer: DecorLayer;
   xFraction: number;
   scale: number;

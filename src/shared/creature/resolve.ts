@@ -6,7 +6,7 @@
 // an otter row would render as a Gold Dust molly with no error anywhere.
 
 import type { SessionRow } from "@/db/schema";
-import { traitsOfRow } from "@/shared/fish/catalog";
+import { getColorDef, traitsOfRow } from "@/shared/fish/catalog";
 import type { FishTraits } from "@/shared/fish/types";
 
 import { getSpeciesDef } from "./catalog";
@@ -32,4 +32,12 @@ export function resolveCreature(row: SessionRow): ResolvedCreature {
   // than crashing a render.
   const variant = row.creatureVariant ?? getSpeciesDef(speciesId).variants[0]?.id ?? "";
   return { speciesId, variant };
+}
+
+/** What to call the creature a row raised: a molly's colour, or a variant's name. */
+export function creatureName(row: SessionRow): string {
+  const resolved = resolveCreature(row);
+  if (resolved.speciesId === "molly") return getColorDef(resolved.traits.color).name;
+  const def = getSpeciesDef(resolved.speciesId);
+  return def.variants.find((v) => v.id === resolved.variant)?.name ?? def.name;
 }

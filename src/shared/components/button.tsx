@@ -1,60 +1,84 @@
-import { Pressable, StyleSheet, Text, type ViewStyle } from "react-native";
+import { Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from "react-native";
 
-import { palette, radius, spacing } from "@/shared/constants/theme";
+import { fonts, MIN_TAP, palette, radius, spacing } from "@/shared/constants/theme";
 
-type Variant = "primary" | "ghost" | "danger";
+import { Icon, type IconName } from "./icon";
+
+type Variant = "primary" | "secondary" | "ghost" | "danger";
 
 type Props = {
   label: string;
   onPress: () => void;
   variant?: Variant;
+  icon?: IconName;
   disabled?: boolean;
-  style?: ViewStyle;
+  /** Read out instead of `label` when the label alone is ambiguous. */
+  accessibilityLabel?: string;
+  style?: StyleProp<ViewStyle>;
 };
 
-export function Button({ label, onPress, variant = "primary", disabled, style }: Props) {
+const LEDGE = 4;
+
+/** Filled buttons sit on a darker ledge and sink onto it when pressed. */
+export function Button({
+  label,
+  onPress,
+  variant = "primary",
+  icon,
+  disabled,
+  accessibilityLabel,
+  style,
+}: Props) {
+  const colors = COLORS[variant];
+  const raised = variant !== "ghost";
   return (
     <Pressable
       onPress={onPress}
       disabled={disabled}
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel ?? label}
+      accessibilityState={{ disabled: !!disabled }}
       style={({ pressed }) => [
         styles.base,
-        variantStyles[variant],
-        pressed && styles.pressed,
+        {
+          backgroundColor: colors.fill,
+          borderColor: colors.ledge,
+          borderBottomWidth: raised ? (pressed ? 0 : LEDGE) : 0,
+          marginTop: raised && pressed ? LEDGE : 0,
+        },
+        !raised && pressed && styles.ghostPressed,
         disabled && styles.disabled,
         style,
       ]}
     >
-      <Text style={[styles.label, labelStyles[variant]]}>{label}</Text>
+      <View style={styles.row}>
+        {icon ? <Icon name={icon} size={20} color={colors.text} /> : null}
+        <Text style={[styles.label, { color: colors.text }]} numberOfLines={1} adjustsFontSizeToFit>
+          {label}
+        </Text>
+      </View>
     </Pressable>
   );
 }
 
-const styles = StyleSheet.create({
-  base: {
-    alignItems: "center",
-    justifyContent: "center",
-    paddingVertical: spacing.md - 2,
-    paddingHorizontal: spacing.lg,
-    borderRadius: radius.md,
-  },
-  pressed: { opacity: 0.75 },
-  disabled: { opacity: 0.4 },
-  label: { fontSize: 16, fontWeight: "600" },
-});
-
-const variantStyles: Record<Variant, ViewStyle> = {
-  primary: { backgroundColor: palette.accent },
-  ghost: {
-    backgroundColor: "transparent",
-    borderWidth: 1,
-    borderColor: palette.border,
-  },
-  danger: { backgroundColor: palette.danger },
+const COLORS: Record<Variant, { fill: string; ledge: string; text: string }> = {
+  primary: { fill: palette.accent, ledge: palette.accentDark, text: palette.onAccent },
+  secondary: { fill: palette.surfaceAlt, ledge: "#0c2a35", text: palette.text },
+  ghost: { fill: "transparent", ledge: "transparent", text: palette.textDim },
+  danger: { fill: palette.danger, ledge: palette.dangerDark, text: palette.onDanger },
 };
 
-const labelStyles = StyleSheet.create({
-  primary: { color: "#03222f" },
-  ghost: { color: palette.textDim },
-  danger: { color: "#2d0b0b" },
+const styles = StyleSheet.create({
+  base: {
+    minHeight: MIN_TAP + LEDGE,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: spacing.lg,
+    borderRadius: radius.md,
+    borderCurve: "continuous",
+  },
+  row: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
+  ghostPressed: { opacity: 0.6 },
+  disabled: { opacity: 0.45 },
+  label: { fontFamily: fonts.display, fontSize: 18, lineHeight: 26 },
 });

@@ -43,6 +43,13 @@
       "when": 1788267763115,
       "tag": "0005_lethal_millenium_guard",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1798182294391,
+      "tag": "0006_neat_mole_man",
+      "breakpoints": true
     }
   ]
 }

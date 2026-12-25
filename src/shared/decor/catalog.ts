@@ -1,8 +1,9 @@
-// The Decor Store's priced item list — one entry per `SCENE_SPRITES` key
-// (`@/shared/aquarium`'s re-export of `scene/sprites/sprite-manifest.ts`).
-// Imports only types + that plain-data manifest — never `SPRITE_SOURCES`
-// (which carries RN `require()` calls) — so this stays runnable under plain
-// Node for `scripts/verify-economy.ts`.
+// The Decor Store's priced item list. Each entry names the piece of drawn
+// scene art it stands for (`art` — a `scene/gen/*` species, a seed and a base
+// size), so everything sold is in the tank's own style and ships no images.
+//
+// Ids are persisted in `decor_items.item_id` — never rename one; change its
+// name/art instead.
 //
 // Prices are anchored against a typical sale (~25-75 coins for a completed
 // session at the default 25m duration — see `shared/economy/pricing.ts`'s
@@ -14,6 +15,7 @@ import type { DecorItemDef } from "./types";
 export const DECOR_CATALOG: readonly DecorItemDef[] = [
   {
     id: "grassTuft",
+    art: { species: "carpet", seed: 83, scale: 1.2 },
     name: "Grass Tuft",
     description: "A small clump of grass for the foreground.",
     rarity: { tier: "common" },
@@ -26,6 +28,7 @@ export const DECOR_CATALOG: readonly DecorItemDef[] = [
   },
   {
     id: "mossBall",
+    art: { species: "mossBall", seed: 3, scale: 1.1 },
     name: "Moss Ball",
     description: "A round marimo moss ball.",
     rarity: { tier: "common" },
@@ -38,6 +41,7 @@ export const DECOR_CATALOG: readonly DecorItemDef[] = [
   },
   {
     id: "rockSmall",
+    art: { species: "seiryuStone", seed: 5, scale: 0.7 },
     name: "Small Rock",
     description: "A modest stone for filling gaps.",
     rarity: { tier: "common" },
@@ -50,6 +54,7 @@ export const DECOR_CATALOG: readonly DecorItemDef[] = [
   },
   {
     id: "leafyClump",
+    art: { species: "stemBush", seed: 37, scale: 1.0 },
     name: "Leafy Clump",
     description: "A low, bushy clump of leaves.",
     rarity: { tier: "common" },
@@ -62,6 +67,7 @@ export const DECOR_CATALOG: readonly DecorItemDef[] = [
   },
   {
     id: "fern",
+    art: { species: "stemBush", seed: 11, scale: 1.45 },
     name: "Fern",
     description: "A feathery fern that sways in the current.",
     rarity: { tier: "uncommon" },
@@ -74,6 +80,7 @@ export const DECOR_CATALOG: readonly DecorItemDef[] = [
   },
   {
     id: "anubiasA",
+    art: { species: "anubias", seed: 5, scale: 1.1 },
     name: "Anubias",
     description: "Broad, hardy leaves on a short stem.",
     rarity: { tier: "uncommon" },
@@ -86,6 +93,7 @@ export const DECOR_CATALOG: readonly DecorItemDef[] = [
   },
   {
     id: "anubiasB",
+    art: { species: "anubias", seed: 9, scale: 1.6 },
     name: "Anubias Bunch",
     description: "A fuller cluster of anubias leaves.",
     rarity: { tier: "uncommon" },
@@ -98,6 +106,7 @@ export const DECOR_CATALOG: readonly DecorItemDef[] = [
   },
   {
     id: "cabomba",
+    art: { species: "cabomba", seed: 81, scale: 1.05 },
     name: "Cabomba",
     description: "Delicate, feathery underwater foliage.",
     rarity: { tier: "uncommon" },
@@ -110,8 +119,9 @@ export const DECOR_CATALOG: readonly DecorItemDef[] = [
   },
   {
     id: "grassSpiky",
-    name: "Spiky Grass",
-    description: "Tall, narrow blades that catch the light.",
+    art: { species: "sword", seed: 5, scale: 1.15 },
+    name: "Sword Plant",
+    description: "A rosette of pointed leaves.",
     rarity: { tier: "uncommon" },
     price: 180,
     layers: ["mid", "frontMid", "front", "frontMost"],
@@ -122,6 +132,7 @@ export const DECOR_CATALOG: readonly DecorItemDef[] = [
   },
   {
     id: "rockA",
+    art: { species: "seiryuStone", seed: 11, scale: 1.3 },
     name: "Rock",
     description: "A weathered aquarium stone.",
     rarity: { tier: "rare" },
@@ -134,8 +145,9 @@ export const DECOR_CATALOG: readonly DecorItemDef[] = [
   },
   {
     id: "rockB",
-    name: "Flat Rock",
-    description: "A broad, flat-topped stone.",
+    art: { species: "boulder", seed: 517, scale: 0.62 },
+    name: "Mossy Boulder",
+    description: "A rounded stone with a cap of moss.",
     rarity: { tier: "rare" },
     price: 200,
     layers: ["back", "backMid", "mid", "frontMid", "front", "frontMost"],
@@ -146,8 +158,9 @@ export const DECOR_CATALOG: readonly DecorItemDef[] = [
   },
   {
     id: "leafyBush",
-    name: "Leafy Bush",
-    description: "A dense, rounded bush of leaves.",
+    art: { species: "sword", seed: 23, scale: 1.7 },
+    name: "Giant Sword",
+    description: "A broad rosette that fills a corner.",
     rarity: { tier: "rare" },
     price: 200,
     layers: ["mid", "frontMid", "front", "frontMost"],
@@ -158,6 +171,7 @@ export const DECOR_CATALOG: readonly DecorItemDef[] = [
   },
   {
     id: "driftwoodBranch2",
+    art: { species: "driftwood", seed: 29, scale: 0.95 },
     name: "Driftwood Twig",
     description: "A slender, forked piece of driftwood.",
     rarity: { tier: "rare" },
@@ -170,6 +184,7 @@ export const DECOR_CATALOG: readonly DecorItemDef[] = [
   },
   {
     id: "tallGrass",
+    art: { species: "vallisneria", seed: 23, scale: 1.15 },
     name: "Tall Grass",
     description: "A tall stand of swaying grass.",
     rarity: { tier: "rare" },
@@ -184,6 +199,7 @@ export const DECOR_CATALOG: readonly DecorItemDef[] = [
   },
   {
     id: "kelp",
+    art: { species: "kelp", seed: 501, scale: 1.1 },
     name: "Kelp",
     description: "A tall stalk of swaying kelp — tall enough for a snail to climb.",
     rarity: { tier: "epic" },
@@ -197,6 +213,7 @@ export const DECOR_CATALOG: readonly DecorItemDef[] = [
   },
   {
     id: "rotalaTall",
+    art: { species: "rotala", seed: 83, scale: 1.8 },
     name: "Tall Rotala",
     description: "A tall stem plant with fine, feathery leaves.",
     rarity: { tier: "epic" },
@@ -210,6 +227,7 @@ export const DECOR_CATALOG: readonly DecorItemDef[] = [
   },
   {
     id: "driftwoodBranch",
+    art: { species: "driftwood", seed: 47, scale: 1.35 },
     name: "Driftwood Branch",
     description: "A tall, gnarled branch of driftwood.",
     rarity: { tier: "epic" },
@@ -223,6 +241,7 @@ export const DECOR_CATALOG: readonly DecorItemDef[] = [
   },
   {
     id: "rockHuge",
+    art: { species: "boulder", seed: 511, scale: 1.05 },
     name: "Boulder",
     description: "A commanding centerpiece boulder.",
     rarity: { tier: "legendary" },
@@ -235,6 +254,7 @@ export const DECOR_CATALOG: readonly DecorItemDef[] = [
   },
   {
     id: "driftwoodLog",
+    art: { species: "driftwood", seed: 11, scale: 1.8 },
     name: "Driftwood Log",
     description: "A massive, sculptural log — the tank's centerpiece.",
     rarity: { tier: "legendary" },
@@ -248,16 +268,41 @@ export const DECOR_CATALOG: readonly DecorItemDef[] = [
   },
   {
     id: "sandPatch",
-    name: "Sand Patch",
-    description: "A lighter patch of substrate.",
+    art: { species: "pebbles", seed: 37, scale: 1.1 },
+    name: "Pebbles",
+    description: "A scatter of smooth river pebbles.",
     rarity: { tier: "common" },
     price: 30,
-    layers: ["back", "backMid", "mid"],
+    layers: ["mid", "frontMid", "front", "frontMost"],
     minScale: 0.3,
-    defaultScale: 0.5,
-    // Small on purpose — this asset is a thin oval that stretches badly at
-    // large sizes (see `sprite-layers.tsx`'s dedicated sand-patch note).
-    maxScale: 0.6,
+    defaultScale: 1,
+    maxScale: 1.4,
+    category: "accent",
+  },
+  {
+    id: "clayPot",
+    art: { species: "clayPot", seed: 1, scale: 1.15 },
+    name: "Sunken Amphora",
+    description: "An old clay jar, half buried in the sand.",
+    rarity: { tier: "epic" },
+    price: 380,
+    layers: ["mid", "frontMid", "front", "frontMost"],
+    minScale: 0.6,
+    defaultScale: 1,
+    maxScale: 1.3,
+    category: "accent",
+  },
+  {
+    id: "treasureChest",
+    art: { species: "treasureChest", seed: 1, scale: 1.2 },
+    name: "Treasure Chest",
+    description: "Lost at sea, found by your fish. Still full.",
+    rarity: { tier: "legendary" },
+    price: 750,
+    layers: ["mid", "frontMid", "front", "frontMost"],
+    minScale: 0.6,
+    defaultScale: 1,
+    maxScale: 1.3,
     category: "accent",
   },
 ];

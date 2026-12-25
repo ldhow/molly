@@ -32,15 +32,6 @@
 // `nature-scape.ts` carries curatorial prose between entries a wholesale
 // rewrite would destroy.
 //
-// Sprites tab (shipped-PNG decor — `sprite-manifest.ts`/
-// `nature-scape-sprites.ts`): same drag/preview UX as Scene's Placements
-// section but rendering real PNGs (`/api/sprite-render`, no bake — see
-// `renderSpriteScene`), keyed by ARRAY INDEX instead of `seed` since
-// `SpritePlacement` has no unique id (`sprite-placement-patch.ts`). A
-// Colours section edits the water/sand hex consts in
-// `render/sprite-layers.tsx` directly (`hex-const-patch.ts`, same
-// one-line-at-a-time idea as `swim-const-patch.ts` for a string instead of
-// a number).
 //
 // Run: yarn aquarium:design   (http://127.0.0.1:5479, override with PORT=)
 
@@ -51,20 +42,11 @@ import { fileURLToPath } from "node:url";
 
 import * as esbuild from "esbuild";
 
+import { drawDecor } from "./lib/draw-decor";
 import { loadSkiaNode } from "./lib/skia-node";
-import { readHexConstants, patchHexConstants } from "./lib/hex-const-patch";
 import { readPlacements, patchPlacements, type PlacementChange } from "./lib/placement-patch";
 import { serializeSceneDesign } from "./lib/scene-design-serialize";
-import {
-  readSpritePlacements,
-  patchSpritePlacements,
-  insertSpritePlacements,
-  type SpritePlacementChange,
-  type NewSpritePlacement,
-} from "./lib/sprite-placement-patch";
 import { readSwimConstants, patchSwimConstants, type SwimConstName } from "./lib/swim-const-patch";
-import { bakeNodes } from "@/shared/aquarium/core/bake";
-import type { Node } from "@/shared/aquarium/core/ir";
 import { bakeFish, densityAwareDpr } from "@/shared/aquarium/fish/bake-fish";
 import {
   ANAL_FIN,
@@ -77,12 +59,8 @@ import {
   type FinSpec,
 } from "@/shared/aquarium/fish/fins";
 import { BODY_PROFILES, type BodyProfile } from "@/shared/aquarium/fish/body-profile";
-import { composeSpriteScene, type SpriteSceneTheme } from "@/shared/aquarium/scene/compose-sprites";
 import { composeScene, GENERATORS } from "@/shared/aquarium/scene/compose";
 import { DEFAULT_SCENE_DESIGN, type SceneDesign } from "@/shared/aquarium/scene/scene-design";
-import { SCENE_SPRITES } from "@/shared/aquarium/scene/sprites/sprite-manifest";
-import { SPRITE_BACKDROP_FILL } from "@/shared/aquarium/scene/backdrop-sprites";
-import { SPRITE_SCAPE } from "@/shared/aquarium/scene/themes/nature-scape-sprites";
 import { NATURE_SCAPE } from "@/shared/aquarium/scene/themes/nature-scape";
 import { sandHeightFor } from "@/shared/constants/tank";
 import { COLOR_DEFS } from "@/shared/fish/catalog";
@@ -94,18 +72,6 @@ const root = join(here, "..");
 const SWIM_PATH = join(root, "src/shared/aquarium/sim/swim.ts");
 const SCENE_DESIGN_PATH = join(root, "src/shared/aquarium/scene/scene-design.ts");
 const NATURE_SCAPE_PATH = join(root, "src/shared/aquarium/scene/themes/nature-scape.ts");
-const NATURE_SCAPE_SPRITES_PATH = join(
-  root,
-  "src/shared/aquarium/scene/themes/nature-scape-sprites.ts",
-);
-const SPRITE_LAYERS_PATH = join(root, "src/shared/aquarium/render/sprite-layers.tsx");
-const SPRITE_COLOR_NAMES = [
-  "SPRITE_WATER_TOP",
-  "SPRITE_WATER_MID",
-  "SPRITE_WATER_BOTTOM",
-  "SAND_BASE_COLOR",
-  "SAND_BASE_COLOR_BOTTOM",
-] as const;
 const PORT = Number(process.env.PORT) || 5479;
 
 function readJson(req: IncomingMessage): Promise<unknown> {
@@ -233,7 +199,7 @@ async function renderScene(
   const substrateY = height - sandHeightFor(height);
   const scene = composeScene(NATURE_SCAPE, width, height, substrateY);
   const pieces: RenderedPiece[] = [];
-  const decorNodes: Node[] = scene.pieces.map((piece) => {
+  scene.pieces.forEach((piece) => {
     const attachTo =
       piece.attachAngleDeg !== undefined
         ? { x: 0, y: 0, angleDeg: piece.attachAngleDeg }
@@ -253,11 +219,6 @@ async function renderScene(
       width: generated.bbox.width,
       height: generated.bbox.height,
     });
-    return {
-      kind: "group",
-      children: generated.nodes,
-      transform: { translateX: piece.worldX, translateY: piece.worldY },
-    };
   });
 
   const Skia = await loadSkiaNode();
@@ -291,13 +252,7 @@ async function renderScene(
   );
   canvas.drawRect(Skia.XYWHRect(0, substrateY, width, height - substrateY), sandPaint);
 
-  const bounds = { x: 0, y: 0, width, height: substrateY };
-  const baked = bakeNodes(Skia, decorNodes, bounds, 1);
-  if (baked) {
-    const srcRect = Skia.XYWHRect(0, 0, baked.image.width(), baked.image.height());
-    const destRect = Skia.XYWHRect(bounds.x, bounds.y, bounds.width, bounds.height);
-    canvas.drawImageRect(baked.image, srcRect, destRect, Skia.Paint());
-  }
+  drawDecor(Skia, canvas, scene);
 
   const laneGuide = Skia.Paint();
   laneGuide.setColor(Skia.Color("#ffffff33"));
@@ -308,167 +263,6 @@ async function renderScene(
 
   const bytes = surf.makeImageSnapshot().encodeToBytes();
   return { dataUri: `data:image/png;base64,${Buffer.from(bytes).toString("base64")}`, pieces };
-}
-
-interface RenderedSpritePiece {
-  key: string;
-  spriteId: string;
-  screenX: number;
-  screenY: number;
-  width: number;
-  height: number;
-}
-
-/**
- * Sprite-mode counterpart to `renderScene` — draws real PNGs
- * (`fs.readFileSync` + `Skia.Image.MakeImageFromEncoded`, same pattern
- * `aquarium-preview.ts`'s sprite composite and `verify-aquarium.ts`'s sprite
- * occupancy check use) instead of baking IR nodes, since sprite pieces have
- * no generator to bake. Placement overrides are applied to the REAL
- * `SPRITE_SCAPE.placements` array in place, keyed by ARRAY INDEX rather than
- * a seed — `SpritePlacement` has no unique id (see
- * `scripts/lib/sprite-placement-patch.ts`'s header for why). `additions`
- * (new, not-yet-saved placements from the "+ Add" picker) are appended onto
- * a COPY of the theme for composing only — never pushed into the real
- * `SPRITE_SCAPE.placements` array, so there's no cleanup/pop needed after.
- * Water/sand colours are NOT read from any shared mutable module-scope
- * state (unlike `DEFAULT_SCENE_DESIGN`) — they're plain string consts in
- * `render/sprite-layers.tsx` that this Node script never imports (importing
- * a `.tsx` full of react-native-skia components isn't worth the risk here),
- * so the caller passes the in-progress colour values straight through.
- */
-async function renderSpriteScene(
-  width: number,
-  height: number,
-  placementOverrides: Readonly<Record<number, SpritePlacementChange>>,
-  colors: Readonly<Record<string, string>>,
-  additions: readonly NewSpritePlacement[] = [],
-): Promise<{ dataUri: string; pieces: RenderedSpritePiece[] }> {
-  SPRITE_SCAPE.placements.forEach((placement, i) => {
-    const change = placementOverrides[i];
-    if (change) Object.assign(placement, change);
-  });
-  // `additions` come straight off the wire as plain JSON — `layer` arrives
-  // as a bare string, not narrowed to `SceneLayer`. This is a local dev
-  // tool with no untrusted caller, so a cast at the boundary (rather than
-  // runtime validation) matches how every other route in this file already
-  // trusts its request body's shape.
-  // `SPRITE_BACKDROP_FILL` goes LAST, not first as it does in
-  // `SPRITE_SCAPE_FILLED`. `composeSpriteScene` derives `PlacedSprite.key`
-  // from array index and this tool's drag mapping keys on it, so anything
-  // prepended would shift every authored index and misapply every drag.
-  // Appended, authored placements keep indices 0..N-1 and `additions` keep
-  // theirs. The only difference from what ships is within-layer overlap
-  // order among back-layer pieces — the fill draws over the authored back
-  // decor here and under it in the app.
-  const theme: SpriteSceneTheme = {
-    ...SPRITE_SCAPE,
-    placements: [
-      ...SPRITE_SCAPE.placements,
-      ...additions,
-      ...SPRITE_BACKDROP_FILL,
-    ] as SpriteSceneTheme["placements"],
-  };
-
-  const substrateY = height - sandHeightFor(height);
-  const scene = composeSpriteScene(theme, width, height, substrateY);
-
-  const Skia = await loadSkiaNode();
-  const surf = Skia.Surface.Make(width, height)!;
-  const canvas = surf.getCanvas();
-
-  const waterPaint = Skia.Paint();
-  waterPaint.setShader(
-    Skia.Shader.MakeLinearGradient(
-      Skia.Point(0, 0),
-      Skia.Point(0, height),
-      [
-        Skia.Color(colors.SPRITE_WATER_TOP),
-        Skia.Color(colors.SPRITE_WATER_MID),
-        Skia.Color(colors.SPRITE_WATER_BOTTOM),
-      ],
-      [0, 0.55, 1],
-      TileMode.Clamp,
-    ),
-  );
-  canvas.drawRect(Skia.XYWHRect(0, 0, width, height), waterPaint);
-
-  const sandBasePaint = Skia.Paint();
-  sandBasePaint.setShader(
-    Skia.Shader.MakeLinearGradient(
-      Skia.Point(0, substrateY),
-      Skia.Point(0, height),
-      [Skia.Color(colors.SAND_BASE_COLOR), Skia.Color(colors.SAND_BASE_COLOR_BOTTOM)],
-      [0, 1],
-      TileMode.Clamp,
-    ),
-  );
-  canvas.drawRect(Skia.XYWHRect(0, substrateY, width, height - substrateY), sandBasePaint);
-
-  const sandSprite = SCENE_SPRITES.sandPatch;
-  if (sandSprite) {
-    const sandImage = Skia.Image.MakeImageFromEncoded(
-      Skia.Data.fromBytes(readFileSync(join(root, sandSprite.file))),
-    );
-    if (sandImage) {
-      const srcRect = Skia.XYWHRect(0, 0, sandImage.width(), sandImage.height());
-      const destRect = Skia.XYWHRect(0, substrateY, width, height - substrateY);
-      canvas.drawImageRect(sandImage, srcRect, destRect, Skia.Paint());
-    }
-  }
-
-  const pieces: RenderedSpritePiece[] = [];
-  for (const piece of scene.pieces) {
-    const sprite = SCENE_SPRITES[piece.spriteId];
-    if (!sprite) continue;
-    const image = Skia.Image.MakeImageFromEncoded(
-      Skia.Data.fromBytes(readFileSync(join(root, sprite.file))),
-    );
-    if (!image) continue;
-    const srcRect = Skia.XYWHRect(0, 0, image.width(), image.height());
-    const screenX = piece.worldX + piece.rect.x;
-    const screenY = piece.worldY + piece.rect.y;
-    if (piece.mirror) {
-      canvas.save();
-      canvas.translate(piece.worldX, piece.worldY);
-      canvas.scale(-1, 1);
-      canvas.drawImageRect(
-        image,
-        srcRect,
-        Skia.XYWHRect(piece.rect.x, piece.rect.y, piece.rect.width, piece.rect.height),
-        Skia.Paint(),
-      );
-      canvas.restore();
-    } else {
-      canvas.drawImageRect(
-        image,
-        srcRect,
-        Skia.XYWHRect(screenX, screenY, piece.rect.width, piece.rect.height),
-        Skia.Paint(),
-      );
-    }
-    pieces.push({
-      key: piece.key,
-      spriteId: piece.spriteId,
-      screenX,
-      screenY,
-      width: piece.rect.width,
-      height: piece.rect.height,
-    });
-  }
-
-  const laneGuide2 = Skia.Paint();
-  laneGuide2.setColor(Skia.Color("#ffffff33"));
-  for (const lane of scene.swimLaneRects) {
-    canvas.drawRect(Skia.XYWHRect(lane.x, 0, 1, height), laneGuide2);
-    canvas.drawRect(Skia.XYWHRect(lane.x + lane.width, 0, 1, height), laneGuide2);
-  }
-
-  const spriteBytes = surf.makeImageSnapshot().encodeToBytes();
-  return {
-    dataUri: `data:image/png;base64,${Buffer.from(spriteBytes).toString("base64")}`,
-    pieces,
-  };
 }
 
 const BUNDLE_ALIAS: Record<string, string> = {
@@ -583,8 +377,6 @@ function html(
   clientJs: string,
   swimConsts: ReturnType<typeof readSwimConstants>,
   placements: ReturnType<typeof readPlacements>,
-  spritePlacements: ReturnType<typeof readSpritePlacements>,
-  spriteColors: ReturnType<typeof readHexConstants>,
 ): string {
   return `<!doctype html>
 <html><head><meta charset="utf-8"><title>Molly aquarium designer</title>
@@ -666,7 +458,6 @@ function html(
     <button class="act tab on" data-tab="shape">Shape</button>
     <button class="act tab" data-tab="motion">Motion</button>
     <button class="act tab" data-tab="scene">Scene</button>
-    <button class="act tab" data-tab="sprites">Sprites</button>
   </span>
   <span id="shapeControls">
     <label>Color <select id="color"></select></label>
@@ -681,13 +472,6 @@ function html(
   </span>
   <span id="sceneControls" style="display:none">
     <label>Canvas <select id="sceneSize" class="small">
-      <option value="390x844">390×844 (portrait)</option>
-      <option value="430x932">430×932 (portrait, large)</option>
-      <option value="844x390">844×390 (landscape)</option>
-    </select></label>
-  </span>
-  <span id="spritesControls" style="display:none">
-    <label>Canvas <select id="spriteSize" class="small">
       <option value="390x844">390×844 (portrait)</option>
       <option value="430x932">430×932 (portrait, large)</option>
       <option value="844x390">844×390 (landscape)</option>
@@ -711,11 +495,6 @@ function html(
         <img id="sceneImg" alt="scene preview" />
       </div>
     </div>
-    <div id="spritesStage" style="display:none">
-      <div id="spriteImgWrap">
-        <img id="spriteImg" alt="sprite preview" />
-      </div>
-    </div>
   </div>
   <aside id="panel"></aside>
 </div>
@@ -736,10 +515,6 @@ const TAIL_IDS = ${JSON.stringify(TAIL_IDS)};
 const DORSAL_IDS = ${JSON.stringify(DORSAL_IDS)};
 const SCENE_DEFAULTS = ${JSON.stringify(PRISTINE_SCENE_DESIGN)};
 const PLACEMENT_DEFAULTS = ${JSON.stringify(placements)};
-const SPRITE_PLACEMENT_DEFAULTS = ${JSON.stringify(spritePlacements)};
-const SPRITE_COLOR_DEFAULTS = ${JSON.stringify(spriteColors)};
-const SPRITE_IDS = ${JSON.stringify(Object.keys(SCENE_SPRITES))};
-const SPRITE_LAYER_IDS = ${JSON.stringify(["far", "back", "mid", "front"])};
 
 const clone = (o) => JSON.parse(JSON.stringify(o));
 const round3 = (n) => Math.round(n * 1000) / 1000;
@@ -749,8 +524,6 @@ let shape = { bodyProfiles: clone(BODY_PROFILES), fins: clone(FIN_DEFAULTS) };
 let swim = Object.fromEntries(SWIM_DEFAULTS.map((c) => [c.name, c.value]));
 let sceneDesign = clone(SCENE_DEFAULTS);
 let placements = clone(PLACEMENT_DEFAULTS);
-let spritePlacements = clone(SPRITE_PLACEMENT_DEFAULTS);
-let spriteColors = Object.fromEntries(SPRITE_COLOR_DEFAULTS.map((c) => [c.name, c.value]));
 
 let bodyId = "standard", tailId = "round", dorsalId = "standard", colorId = COLORS[0].id;
 
@@ -1387,7 +1160,7 @@ const SCENE_RANGE_HINTS = {
   droopMin: [0, 30, 0.5], droopRange: [0, 30, 0.5],
   petalRadiusMin: [0, 10, 0.1], petalRadiusRange: [0, 10, 0.1], petalCount: [3, 10, 1],
   stemCountMin: [0, 8, 1], stemCountRange: [0, 8, 1],
-  count: [0, 40, 1], spriteSize: [4, 80, 1],
+  count: [0, 40, 1],
   opacityBack: [0, 1, 0.01], opacityMid: [0, 1, 0.01], opacityFront: [0, 1, 0.01], opacityFar: [0, 1, 0.01],
   currentLean: [0, 0.3, 0.005],
   knotCountMin: [0, 6, 1], knotCountRange: [0, 6, 1],
@@ -1631,230 +1404,6 @@ document.addEventListener("pointerup", (e) => {
 document.getElementById("sceneSize").addEventListener("change", () => scheduleSceneRender());
 
 // ---------------------------------------------------------------------------
-// Sprites tab — real painted PNGs instead of generated species; same
-// drag-to-reposition/live-preview UX as the Scene tab's Placements section,
-// reusing sceneNumberRow/sceneColorRow/sceneBoolRow with an explicit
-// onChange so edits here don't touch sceneDesign/placements state.
-// ---------------------------------------------------------------------------
-
-const SPRITES_SECTIONS = [
-  { id: "placements", label: "Placements" },
-  { id: "colors", label: "Colours" },
-];
-let activeSpritesSection = SPRITES_SECTIONS[0].id;
-
-function spritesChanged() {
-  renderSpritesNav();
-  scheduleSpriteRender();
-}
-
-// Adding/removing a row changes which DOM elements need to exist, not just
-// a value inside one — needs a full panel rebuild, unlike an in-place
-// slider/checkbox edit (which sceneNumberRow/sceneColorRow/sceneBoolRow
-// already handle via their own onChange).
-function spritePlacementsListChanged() {
-  renderSpritesNav();
-  renderSpritesPanel();
-  scheduleSpriteRender();
-}
-
-/** Indices >= SPRITE_PLACEMENT_DEFAULTS.length are additions from this session's "+ Add" — see insertSpritePlacements's header for why appending is safe but reordering/removing a SAVED entry isn't supported here. */
-function isNewSpritePlacement(i) {
-  return i >= SPRITE_PLACEMENT_DEFAULTS.length;
-}
-
-function spritePlacementChangedFromDefault(p, i) {
-  const d = SPRITE_PLACEMENT_DEFAULTS[i];
-  if (!d) return true; // a new, not-yet-saved addition
-  return p.xFraction !== d.xFraction || p.scale !== d.scale || !!p.mirror !== !!d.mirror;
-}
-
-function spriteAddRow(panel) {
-  const row = document.createElement("div");
-  row.className = "row";
-  const spriteSel = document.createElement("select");
-  spriteSel.className = "small";
-  spriteSel.innerHTML = SPRITE_IDS.map((id) => '<option value="' + id + '">' + id + "</option>").join("");
-  const layerSel = document.createElement("select");
-  layerSel.className = "small";
-  layerSel.innerHTML = SPRITE_LAYER_IDS.map((l) => '<option value="' + l + '">' + l + "</option>").join("");
-  layerSel.value = "mid";
-  const addBtn = document.createElement("button");
-  addBtn.className = "act";
-  addBtn.textContent = "+ Add";
-  addBtn.addEventListener("click", () => {
-    spritePlacements.push({ spriteId: spriteSel.value, layer: layerSel.value, xFraction: 0.5, scale: 1, mirror: false });
-    spritePlacementsListChanged();
-  });
-  row.append(spriteSel, layerSel, addBtn);
-  panel.append(row);
-}
-
-function spritePlacementsSection(panel) {
-  const tip = document.createElement("p");
-  tip.className = "hint";
-  tip.textContent = "Drag a piece in the preview to move it (updates xFraction), or edit the fields below. Position/scale/mirror save directly to nature-scape-sprites.ts. Add a new piece with the picker below (appears centered — drag it into place). Removing or reordering an already-saved placement, or changing its spriteId/layer, isn't supported here — use Copy code and edit nature-scape-sprites.ts by hand for that.";
-  panel.append(tip);
-  spriteAddRow(panel);
-  spritePlacements.forEach((p, i) => {
-    const isNew = isNewSpritePlacement(i);
-    const hdr = document.createElement("div");
-    hdr.className = "placement-hdr";
-    hdr.textContent = p.spriteId + " · " + p.layer + (isNew ? " · new" : "") + (spritePlacementChangedFromDefault(p, i) ? " •" : "");
-    if (isNew) {
-      const rm = document.createElement("button");
-      rm.className = "act";
-      rm.textContent = "✕";
-      rm.style.marginLeft = "8px";
-      rm.title = "Remove this not-yet-saved placement";
-      rm.addEventListener("click", () => {
-        spritePlacements.splice(i, 1);
-        spritePlacementsListChanged();
-      });
-      hdr.append(rm);
-    }
-    panel.append(hdr);
-    panel.append(sceneNumberRow("xFraction", p, "xFraction", spritesChanged));
-    panel.append(sceneNumberRow("scale", p, "scale", spritesChanged));
-    panel.append(sceneBoolRow("mirror", p, "mirror", spritesChanged));
-  });
-}
-
-function spriteColorsSection(panel) {
-  for (const c of SPRITE_COLOR_DEFAULTS) {
-    panel.append(sceneColorRow(c.name, spriteColors, c.name, spritesChanged));
-  }
-}
-
-function spritesSectionChanged(id) {
-  if (id === "placements") return spritePlacements.some((p, i) => spritePlacementChangedFromDefault(p, i));
-  return SPRITE_COLOR_DEFAULTS.some((c) => spriteColors[c.name] !== c.value);
-}
-
-function renderSpritesNav() {
-  const nav = document.getElementById("nav");
-  nav.innerHTML = "";
-  for (const s of SPRITES_SECTIONS) {
-    const b = document.createElement("button");
-    b.textContent = s.label;
-    b.className = (s.id === activeSpritesSection ? "on " : "") + (spritesSectionChanged(s.id) ? "changed" : "");
-    b.addEventListener("click", () => { activeSpritesSection = s.id; renderSpritesNav(); renderSpritesPanel(); });
-    nav.append(b);
-  }
-}
-
-function renderSpritesPanel() {
-  const panel = document.getElementById("panel");
-  panel.innerHTML = "";
-  const section = SPRITES_SECTIONS.find((s) => s.id === activeSpritesSection);
-  const h = document.createElement("h2");
-  h.textContent = section.label;
-  panel.append(h);
-
-  if (activeSpritesSection === "placements") spritePlacementsSection(panel);
-  else spriteColorsSection(panel);
-
-  const note = document.createElement("p");
-  note.className = "hint";
-  note.textContent = activeSpritesSection === "placements"
-    ? "Save placements writes into nature-scape-sprites.ts, preserving every comment. Run yarn verify:aquarium after."
-    : "Save colours writes into render/sprite-layers.tsx directly (note: aquarium-preview.ts keeps its own copy of these — see that script's sprite composite). Run yarn verify:aquarium after.";
-  panel.append(note);
-
-  if (lastSpritePieces) renderSpritePieceOverlays(lastSpritePieces, currentSpriteSize().w);
-  updateSaveBtnLabel();
-}
-
-function currentSpriteSize() {
-  const [w, h] = document.getElementById("spriteSize").value.split("x").map(Number);
-  return { w, h };
-}
-
-let spriteRenderTimer = null;
-function scheduleSpriteRender() {
-  clearTimeout(spriteRenderTimer);
-  spriteRenderTimer = setTimeout(runSpriteRender, 180);
-}
-
-let lastSpritePieces = null;
-async function runSpriteRender() {
-  const { w, h } = currentSpriteSize();
-  const placementChanges = {};
-  const additions = [];
-  spritePlacements.forEach((p, i) => {
-    const entry = { xFraction: p.xFraction, scale: p.scale, mirror: !!p.mirror };
-    if (isNewSpritePlacement(i)) additions.push(Object.assign({ spriteId: p.spriteId, layer: p.layer }, entry));
-    else placementChanges[i] = entry;
-  });
-  try {
-    const res = await fetch("/api/sprite-render", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ placements: placementChanges, additions, colors: spriteColors, width: w, height: h }),
-    });
-    const body = await res.json();
-    if (!res.ok) { toast("Sprite render failed: " + body.error); return; }
-    const img = document.getElementById("spriteImg");
-    const wrap = document.getElementById("spriteImgWrap");
-    img.src = body.dataUri;
-    wrap.style.width = w + "px";
-    wrap.style.height = h + "px";
-    lastSpritePieces = body.pieces;
-    renderSpritePieceOverlays(body.pieces, w);
-  } catch (err) {
-    toast("Sprite render failed — check the server log");
-  }
-}
-
-function renderSpritePieceOverlays(pieces, canvasWidth) {
-  const wrap = document.getElementById("spriteImgWrap");
-  wrap.querySelectorAll(".piece-hit").forEach((el) => el.remove());
-  if (activeSpritesSection !== "placements") return;
-  pieces.forEach((piece, i) => {
-    const el = document.createElement("div");
-    el.className = "piece-hit";
-    el.style.left = piece.screenX + "px";
-    el.style.top = piece.screenY + "px";
-    el.style.width = Math.max(4, piece.width) + "px";
-    el.style.height = Math.max(4, piece.height) + "px";
-    el.title = piece.spriteId;
-    el.addEventListener("pointerdown", (e) => startSpritePieceDrag(e, i, canvasWidth));
-    wrap.append(el);
-  });
-}
-
-// Overlay index i matches spritePlacements[i] because composeSpriteScene
-// (server-side) iterates theme.placements in order and only skips an entry
-// if its manifest lookup fails — which won't happen for a manifest that's
-// kept in sync — so it never reorders relative to the client's array.
-let spritePieceDrag = null;
-function startSpritePieceDrag(e, index, canvasWidth) {
-  const placement = spritePlacements[index];
-  if (!placement) return;
-  e.currentTarget.classList.add("dragging");
-  e.currentTarget.setPointerCapture(e.pointerId);
-  spritePieceDrag = { index, startClientX: e.clientX, startXFraction: placement.xFraction, canvasWidth, el: e.currentTarget };
-}
-document.addEventListener("pointermove", (e) => {
-  if (!spritePieceDrag) return;
-  const placement = spritePlacements[spritePieceDrag.index];
-  if (!placement) return;
-  const dx = e.clientX - spritePieceDrag.startClientX;
-  placement.xFraction = round3(
-    Math.min(1, Math.max(0, spritePieceDrag.startXFraction + dx / spritePieceDrag.canvasWidth)),
-  );
-  if (activeSpritesSection === "placements") renderSpritesPanel();
-  scheduleSpriteRender();
-});
-document.addEventListener("pointerup", (e) => {
-  if (!spritePieceDrag) return;
-  spritePieceDrag.el.classList.remove("dragging");
-  spritePieceDrag = null;
-});
-
-document.getElementById("spriteSize").addEventListener("change", () => scheduleSpriteRender());
-
-// ---------------------------------------------------------------------------
 // Tabs / top bar / save / copy
 // ---------------------------------------------------------------------------
 
@@ -1863,8 +1412,6 @@ function updateSaveBtnLabel() {
   if (tab === "motion") btn.textContent = "Save to sim/swim.ts";
   else if (tab === "scene") {
     btn.textContent = activeSceneSection === "placements" ? "Save placements" : "Save scene";
-  } else if (tab === "sprites") {
-    btn.textContent = activeSpritesSection === "placements" ? "Save sprite placements" : "Save sprite colours";
   }
 }
 
@@ -1874,16 +1421,13 @@ function setTab(next) {
   document.getElementById("shapeControls").style.display = next === "shape" ? "" : "none";
   document.getElementById("motionControls").style.display = next === "motion" ? "" : "none";
   document.getElementById("sceneControls").style.display = next === "scene" ? "" : "none";
-  document.getElementById("spritesControls").style.display = next === "sprites" ? "" : "none";
   document.getElementById("shapeView").style.display = next === "shape" ? "flex" : "none";
   document.getElementById("motionCanvas").style.display = next === "motion" ? "block" : "none";
   document.getElementById("sceneStage").style.display = next === "scene" ? "flex" : "none";
-  document.getElementById("spritesStage").style.display = next === "sprites" ? "flex" : "none";
   document.getElementById("saveBtn").style.display = next === "shape" ? "none" : "";
   if (next === "shape") { renderShapePanel(); scheduleBake(); }
   else if (next === "motion") { renderSwimPanel(); mountMotion(); }
-  else if (next === "scene") { renderSceneNav(); renderScenePanel(); scheduleSceneRender(); }
-  else { renderSpritesNav(); renderSpritesPanel(); scheduleSpriteRender(); }
+  else { renderSceneNav(); renderScenePanel(); scheduleSceneRender(); }
   updateSaveBtnLabel();
 }
 document.querySelectorAll("#tabs .tab").forEach((b) => b.addEventListener("click", () => setTab(b.dataset.tab)));
@@ -1933,10 +1477,6 @@ document.getElementById("resetBtn").addEventListener("click", () => {
     sceneDesign = clone(SCENE_DEFAULTS);
     placements = clone(PLACEMENT_DEFAULTS);
     renderSceneNav(); renderScenePanel(); scheduleSceneRender();
-  } else {
-    spritePlacements = clone(SPRITE_PLACEMENT_DEFAULTS);
-    spriteColors = Object.fromEntries(SPRITE_COLOR_DEFAULTS.map((c) => [c.name, c.value]));
-    renderSpritesNav(); renderSpritesPanel(); scheduleSpriteRender();
   }
 });
 
@@ -1974,25 +1514,6 @@ document.getElementById("copyBtn").addEventListener("click", () => {
       "// Paste into src/shared/aquarium/scene/scene-design.ts's DEFAULT_SCENE_DESIGN, replacing " + activeSceneSection + ":\\n" +
       activeSceneSection + ": " + serializeLiteral(sceneGet(activeSceneSection)) + ","
     );
-    return;
-  }
-  if (tab === "sprites") {
-    if (activeSpritesSection === "placements") {
-      const literalPlacements = spritePlacements.map((p) => {
-        const out = { spriteId: p.spriteId, layer: p.layer, xFraction: p.xFraction, scale: p.scale };
-        if (p.mirror) out.mirror = true;
-        return out;
-      });
-      showCopy(
-        "// Paste into src/shared/aquarium/scene/themes/nature-scape-sprites.ts's SPRITE_SCAPE, replacing placements:\\n" +
-        "placements: " + serializeLiteral(literalPlacements) + ","
-      );
-      return;
-    }
-    const lines = SPRITE_COLOR_DEFAULTS
-      .filter((c) => spriteColors[c.name] !== c.value)
-      .map((c) => 'const ' + c.name + ' = "' + spriteColors[c.name] + '";');
-    showCopy(lines.length ? lines.join("\\n") : "(no changes)");
     return;
   }
   if (activePart === "body") {
@@ -2052,44 +1573,6 @@ document.getElementById("saveBtn").addEventListener("click", async () => {
     return;
   }
 
-  if (tab === "sprites") {
-    if (activeSpritesSection === "placements") {
-      const changes = {};
-      const additions = [];
-      spritePlacements.forEach((p, i) => {
-        if (isNewSpritePlacement(i)) {
-          additions.push({ spriteId: p.spriteId, layer: p.layer, xFraction: p.xFraction, scale: p.scale, mirror: !!p.mirror });
-        } else if (spritePlacementChangedFromDefault(p, i)) {
-          changes[i] = { xFraction: p.xFraction, scale: p.scale, mirror: !!p.mirror };
-        }
-      });
-      if (Object.keys(changes).length === 0 && additions.length === 0) { toast("No placement changes to save"); return; }
-      const res = await fetch("/api/save-sprite-placements", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ changes, additions }),
-      });
-      const out = await res.json();
-      if (res.ok) toast("Saved nature-scape-sprites.ts — run yarn verify:aquarium");
-      else alert("Save failed: " + out.error);
-      return;
-    }
-    const changes = {};
-    for (const c of SPRITE_COLOR_DEFAULTS) {
-      if (spriteColors[c.name] !== c.value) changes[c.name] = spriteColors[c.name];
-    }
-    if (Object.keys(changes).length === 0) { toast("No colour changes to save"); return; }
-    const res = await fetch("/api/save-sprite-colors", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ changes }),
-    });
-    const out = await res.json();
-    if (res.ok) toast("Saved render/sprite-layers.tsx — run yarn verify:aquarium");
-    else alert("Save failed: " + out.error);
-    return;
-  }
-
   if (activeSceneSection === "placements") {
     const changes = {};
     placements.forEach((p, i) => {
@@ -2129,14 +1612,7 @@ const server = createServer(async (req, res) => {
     try {
       const swimConsts = readSwimConstants(readFileSync(SWIM_PATH, "utf8"));
       const placements = readPlacements(readFileSync(NATURE_SCAPE_PATH, "utf8"));
-      const spritePlacements = readSpritePlacements(
-        readFileSync(NATURE_SCAPE_SPRITES_PATH, "utf8"),
-      );
-      const spriteColors = readHexConstants(
-        readFileSync(SPRITE_LAYERS_PATH, "utf8"),
-        SPRITE_COLOR_NAMES,
-      );
-      const page = html(buildClient(), swimConsts, placements, spritePlacements, spriteColors);
+      const page = html(buildClient(), swimConsts, placements);
       res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
       res.end(page);
     } catch (err) {
@@ -2247,72 +1723,6 @@ const server = createServer(async (req, res) => {
     return;
   }
 
-  if (req.method === "POST" && req.url === "/api/sprite-render") {
-    try {
-      const body = (await readJson(req)) as {
-        placements: Record<number, SpritePlacementChange>;
-        additions?: NewSpritePlacement[];
-        colors: Record<string, string>;
-        width: number;
-        height: number;
-      };
-      const { dataUri, pieces } = await renderSpriteScene(
-        body.width,
-        body.height,
-        body.placements,
-        body.colors,
-        body.additions ?? [],
-      );
-      res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify({ dataUri, pieces }));
-    } catch (err) {
-      res.writeHead(400, { "content-type": "application/json" });
-      res.end(JSON.stringify({ error: (err as Error).message }));
-    }
-    return;
-  }
-
-  if (req.method === "POST" && req.url === "/api/save-sprite-placements") {
-    try {
-      const body = (await readJson(req)) as {
-        changes: Record<number, SpritePlacementChange>;
-        additions?: NewSpritePlacement[];
-      };
-      let current = readFileSync(NATURE_SCAPE_SPRITES_PATH, "utf8");
-      current = patchSpritePlacements(current, body.changes);
-      if (body.additions && body.additions.length > 0) {
-        current = insertSpritePlacements(current, body.additions);
-      }
-      writeFileSync(NATURE_SCAPE_SPRITES_PATH, current);
-      console.log(
-        "Saved nature-scape-sprites.ts placements:",
-        Object.keys(body.changes).join(", "),
-        body.additions?.length ? `+${body.additions.length} new` : "",
-      );
-      res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify({ ok: true }));
-    } catch (err) {
-      res.writeHead(400, { "content-type": "application/json" });
-      res.end(JSON.stringify({ error: (err as Error).message }));
-    }
-    return;
-  }
-
-  if (req.method === "POST" && req.url === "/api/save-sprite-colors") {
-    try {
-      const body = (await readJson(req)) as { changes: Record<string, string> };
-      const current = readFileSync(SPRITE_LAYERS_PATH, "utf8");
-      writeFileSync(SPRITE_LAYERS_PATH, patchHexConstants(current, body.changes));
-      console.log("Saved render/sprite-layers.tsx colours:", Object.keys(body.changes).join(", "));
-      res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify({ ok: true }));
-    } catch (err) {
-      res.writeHead(400, { "content-type": "application/json" });
-      res.end(JSON.stringify({ error: (err as Error).message }));
-    }
-    return;
-  }
-
   res.writeHead(404);
   res.end("Not found");
 });
@@ -2326,8 +1736,5 @@ server.listen(PORT, "127.0.0.1", () => {
   );
   console.log(
     "  placements save xFraction/scale/mirror in place, structural edits are Copy-code only.",
-  );
-  console.log(
-    "Sprites tab: placements save to nature-scape-sprites.ts in place; colours save to render/sprite-layers.tsx directly.",
   );
 });

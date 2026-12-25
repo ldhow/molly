@@ -1,25 +1,24 @@
 "use no memo"; // useSharedValue/useAnimatedStyle-driven ghost — same reasoning
 // as the aquarium renderer's sway animations (see e.g. sprite-layers.tsx).
 
-import { Image } from "expo-image";
 import { useState, type PropsWithChildren } from "react";
 import { StyleSheet, View } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, { runOnJS, useAnimatedStyle, useSharedValue } from "react-native-reanimated";
 
-import { SPRITE_SOURCES } from "@/shared/aquarium";
+import { DecorPreview } from "@/shared/components/decor-preview";
 import type { DecorItemDef } from "@/shared/decor/types";
 
 import { MAX_X_FRACTION, MIN_X_FRACTION } from "../constants";
 
 /** The minimal shape needed to hit-test a tap against a drawn piece — see
- *  `AquariumCanvas`'s `composeSpriteScene` re-export doc for where this
+ *  `AquariumCanvas`'s `composeScene` re-export doc for where this
  *  comes from (the exact same composition the canvas renders from). */
 export interface HitTestPiece {
-  key: string;
+  placementId?: string;
   worldX: number;
   worldY: number;
-  rect: { x: number; y: number; width: number; height: number };
+  bbox: { x: number; y: number; width: number; height: number };
 }
 
 interface Props {
@@ -48,10 +47,10 @@ function hitTest(pieces: readonly HitTestPiece[], x: number, y: number): string 
   // sortOrder), so they should win a tap that lands on an overlap.
   for (let i = pieces.length - 1; i >= 0; i--) {
     const piece = pieces[i];
-    const left = piece.worldX + piece.rect.x;
-    const top = piece.worldY + piece.rect.y;
-    if (x >= left && x <= left + piece.rect.width && y >= top && y <= top + piece.rect.height) {
-      return piece.key;
+    const left = piece.worldX + piece.bbox.x;
+    const top = piece.worldY + piece.bbox.y;
+    if (x >= left && x <= left + piece.bbox.width && y >= top && y <= top + piece.bbox.height) {
+      return piece.placementId ?? null;
     }
   }
   return null;
@@ -63,10 +62,10 @@ function hitTest(pieces: readonly HitTestPiece[], x: number, y: number): string 
  * (select) and a moving one resolves as a pan (reposition), never both:
  *
  * - Drag (only while an item is selected): moves it. There's no per-sprite
- *   hit-testing for THIS gesture — re-running `composeSpriteScene` and
+ *   hit-testing for THIS gesture — re-running `composeScene` and
  *   hit-testing every frame of a drag would be real per-frame cost for no
  *   visible gain over "wherever you press, the selected item goes there,
- *   snapped on release" (a floating `expo-image` ghost tracks the finger;
+ *   snapped on release" (a floating preview ghost tracks the finger;
  *   the real Skia piece only moves once, via the already-optimistic
  *   `usePlaceDecorMutation`).
  * - Tap (always live): hit-tests `pieces` ONCE per tap (cheap, not per
@@ -149,11 +148,7 @@ export function DragCanvas({
         {children}
         {selectedDef && width > 0 ? (
           <Animated.View style={[styles.ghost, ghostStyle]} pointerEvents="none">
-            <Image
-              source={SPRITE_SOURCES[selectedDef.id]}
-              style={styles.ghostImage}
-              contentFit="contain"
-            />
+            <DecorPreview def={selectedDef} size={GHOST_SIZE} />
           </Animated.View>
         ) : null}
       </View>
@@ -170,5 +165,4 @@ const styles = StyleSheet.create({
     width: GHOST_SIZE,
     height: GHOST_SIZE,
   },
-  ghostImage: { width: "100%", height: "100%", opacity: 0.85 },
 });

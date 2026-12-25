@@ -8,13 +8,11 @@ import { AquariumWater } from "@/shared/aquarium/render/water";
 import { palette, radius, spacing } from "@/shared/constants/theme";
 import { ScreenContainer } from "@/shared/components/screen-container";
 import { useOwnedFish } from "@/shared/hooks/use-owned-fish";
-import { useSceneArtStore } from "@/shared/store/scene-art-store";
 
 import { useAddDevFishMutation } from "../api/use-add-dev-fish-mutation";
 import { useRemoveDevFishMutation } from "../api/use-remove-dev-fish-mutation";
 import { BreedCard } from "../components/breed-card";
 import { BreedLabPanel } from "../components/breed-lab-panel";
-import { Chip } from "../components/chip";
 import { TraitToggles } from "../components/trait-toggles";
 import { useBreedLab } from "../hooks/use-breed-lab";
 
@@ -43,15 +41,13 @@ export function TestScreen() {
   const { fish } = useOwnedFish();
   const addDevFish = useAddDevFishMutation();
   const removeDevFish = useRemoveDevFishMutation();
-  const sceneArtMode = useSceneArtStore((s) => s.sceneArtMode);
-  const setSceneArtMode = useSceneArtStore((s) => s.setSceneArtMode);
 
   return (
     <ScreenContainer>
       {/*
         Everything that mutates the real `sessions` table for convenience
-        (fabricate/delete a tank fish) or flips a scene-art A/B toggle used
-        to live inline on the Tank screen, gated behind `__DEV__` there. That
+        (fabricate/delete a tank fish) used to
+        live inline on the Tank screen, gated behind `__DEV__` there. That
         put dev-only chrome in the same header a normal user sees the tank
         through. This screen is itself already `__DEV__`-only (see the tab's
         `href: __DEV__ ? undefined : null` in `(tabs)/_layout.tsx`), so it's
@@ -78,19 +74,6 @@ export function TestScreen() {
           <Pressable style={styles.devButton} onPress={() => router.push("/tank-preview")}>
             <Text style={styles.devButtonText}>Preview animation</Text>
           </Pressable>
-        </View>
-        <View style={styles.devRow}>
-          <Text style={styles.hint}>Scene art (2D V2 only):</Text>
-          <Chip
-            label="Procedural"
-            active={sceneArtMode === "procedural"}
-            onPress={() => setSceneArtMode("procedural")}
-          />
-          <Chip
-            label="Sprites"
-            active={sceneArtMode === "sprites"}
-            onPress={() => setSceneArtMode("sprites")}
-          />
         </View>
       </View>
 

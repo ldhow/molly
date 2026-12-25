@@ -114,6 +114,9 @@ export interface FishAnatomy {
    * separately-outlined pieces glued together — see `bake-fish.ts`.
    */
   silhouetteStrokeD: string;
+  /** `silhouetteStrokeD` split at the peduncle, so body and tail can each be inked in their own colour. */
+  bodyStrokeD: string;
+  caudalStrokeD: string;
   landmarks: Landmarks;
   baseTop: Curve1D;
   baseBottom: Curve1D;
@@ -123,44 +126,18 @@ export interface FishAnatomy {
 const F2 = (n: number) => n.toFixed(2);
 
 /**
- * Bow fraction (of chord length) used to bulge each bridge's control point
- * away from the body's vertical centre, so a straight peduncle->rim line
- * reads as a swept leading edge instead of a corner.
- *
- * An earlier version placed the control point along the BODY curve's own
- * exit tangent, scaled by the full chord length. That reads well for
- * `round` (a short ~15-17%-of-body-length gap, where the tip sits close
- * enough to the peduncle that the tangent direction and the chord direction
- * roughly agree) but folds the path on `lyretail`: its first/last rays sweep
- * ~50 units out at an angle that diverges ~75-90 degrees from the body's own
- * exit tangent, so a tangent-scaled handle massively overshoots and loops
- * back across the fin's own concave margin — caught by
- * `scripts/verify-aquarium.ts`'s `polygonSelfIntersects` check on
- * `standard/lyretail/*` and `balloon/lyretail/*`, not eyeballed.
- *
- * A perpendicular bow from the chord's own midpoint can't produce that kind
- * of unbounded loop regardless of how divergent the endpoint tangents are —
- * it trades tangent continuity at the peduncle corner for a hard geometric
- * guarantee, which is the right trade given this runs across every
- * body/tail combination, not just the one it was eyeballed against. 0.15 is
- * the largest fraction that still passes `polygonSelfIntersects` for both
- * `round` and `lyretail`, both body types — re-run
- * `npm run verify:aquarium` before raising it.
+ * Quadratic bridge from the peduncle corner to the fin's first/last tip. The
+ * control point sits level with the peduncle, a fixed fraction of the way
+ * along: the edge leaves the body in the body's own direction and then flares,
+ * which is what makes the tail read as growing out of the fish. Being a single
+ * quadratic whose control lies between its ends in x, it cannot loop.
  */
-const BRIDGE_BOW_FRACTION = 0.15;
+const BRIDGE_CONTROL = 0.45;
 
-/**
- * Quadratic bridge from `from` to `to`, control point bowed away from the
- * body's vertical centre (`awayFromCenter`, `-1` = toward more negative y /
- * up, `+1` = toward more positive y / down) by `BRIDGE_BOW_FRACTION` of the
- * chord length.
- */
-function bowBridge(from: XY, to: XY, awayFromCenter: -1 | 1): string {
-  const midX = (from.x + to.x) / 2;
-  const midY = (from.y + to.y) / 2;
-  const len = Math.hypot(to.x - from.x, to.y - from.y);
-  const cy = midY + awayFromCenter * len * BRIDGE_BOW_FRACTION;
-  return ` Q ${F2(midX)} ${F2(cy)} ${F2(to.x)} ${F2(to.y)}`;
+function flareBridge(peduncle: XY, tip: XY, reverse: boolean): string {
+  const cx = peduncle.x + (tip.x - peduncle.x) * BRIDGE_CONTROL;
+  const end = reverse ? peduncle : tip;
+  return ` Q ${F2(cx)} ${F2(peduncle.y)} ${F2(end.x)} ${F2(end.y)}`;
 }
 
 function lineThrough(points: readonly XY[]): string {
@@ -182,10 +159,14 @@ function lineThrough(points: readonly XY[]): string {
 function tailBridgeSequence(peduncleTop: XY, peduncleBottom: XY, caudal: FinShape): string {
   const tipFirst = caudal.tips[0];
   const tipLast = caudal.tips[caudal.tips.length - 1];
-  // `rimD` is `M <tipFirst> <Q-chain to tipLast>` — strip the leading M so
-  // the Q-chain can be spliced into this path instead of starting a new one.
+  // `rimD` is `M <tipFirst> <margin to tipLast>` — strip the leading M so the
+  // margin can be spliced into this path instead of starting a new one.
   const rimMargin = caudal.rimD.replace(/^M\s+-?[\d.]+\s+-?[\d.]+/, "");
-  return bowBridge(peduncleTop, tipFirst, -1) + rimMargin + bowBridge(tipLast, peduncleBottom, 1);
+  return (
+    flareBridge(peduncleTop, tipFirst, false) +
+    rimMargin +
+    flareBridge(peduncleBottom, tipLast, true)
+  );
 }
 
 /**
@@ -239,25 +220,53 @@ function argmax(fn: Curve1D, lo: number, hi: number, steps = 200): { u: number; 
 }
 
 /**
- * Rounded snout cap. Called between `bottomPass`'s last point (nose-bottom)
- * and `topPass`'s first point (nose-top, closed via the outline's own `Z`),
- * so the sweep must go bottom -> top, not top -> bottom, or the two arcs
- * cross right at the seam. `bulge` is a large fraction of the nose-plane
- * half-depth on purpose — a soft rounded "puppy nose" muzzle, not the
- * flatter cap a smaller fraction produces.
+ * Snout cap, bottom -> top (it is spliced between `bottomPass`'s last point
+ * and `topPass`'s first). A cubic whose handles continue the slope each
+ * profile arrives with; a plain half-ellipse has vertical ends and left a
+ * knob on the end of the nose.
  */
-function noseCapPoints(x0: number, topY: number, bottomY: number, steps = 14): XY[] {
-  const midY = (topY + bottomY) / 2;
-  const radiusY = (bottomY - topY) / 2;
-  const bulge = Math.min(10, radiusY * 0.72);
+function noseCapPoints(
+  x0: number,
+  topY: number,
+  bottomY: number,
+  topSlope: number,
+  bottomSlope: number,
+  steps = 14,
+): XY[] {
+  const reach = ((bottomY - topY) / 2) * 0.95;
+  // Never let a steep profile pull the two handles past each other.
+  const inset = (slope: number) => Math.min(reach * slope, (bottomY - topY) * 0.42);
+  const c1 = { x: x0 - reach, y: bottomY - inset(bottomSlope) };
+  const c2 = { x: x0 - reach, y: topY + inset(topSlope) };
   const out: XY[] = [];
   for (let i = 1; i < steps; i++) {
     const t = i / steps;
-    const angle = Math.PI / 2 - t * Math.PI; // +90deg (bottom) -> -90deg (top)
+    const q = 1 - t;
+    const b1 = 3 * q * q * t;
+    const b2 = 3 * q * t * t;
     out.push({
-      x: x0 - Math.sin(angle + Math.PI / 2) * bulge,
-      y: midY + Math.sin(angle) * radiusY,
+      x: (q * q * q + t * t * t) * x0 + b1 * c1.x + b2 * c2.x,
+      y: q * q * q * bottomY + b1 * c1.y + b2 * c2.y + t * t * t * topY,
     });
+  }
+  return out;
+}
+
+/** How far the body's opaque skin runs past the peduncle, over the tail's root. */
+const TAIL_CAP = 6;
+
+/**
+ * Rounded rear end for the body FILL. A straight vertical cut here drew a
+ * hard line across the tail root; a convex cap reads as muscle ending over
+ * the fin rays, which is what a real caudal base looks like.
+ */
+function tailCapPoints(x: number, topY: number, bottomY: number, steps = 12): XY[] {
+  const midY = (topY + bottomY) / 2;
+  const ry = (bottomY - topY) / 2;
+  const out: XY[] = [];
+  for (let i = 1; i < steps; i++) {
+    const a = -Math.PI / 2 + (i / steps) * Math.PI;
+    out.push({ x: x + Math.cos(a) * TAIL_CAP, y: midY + Math.sin(a) * ry });
   }
   return out;
 }
@@ -269,9 +278,18 @@ export function buildFishAnatomy(traits: FishTraits): FishAnatomy {
   const SAMPLES = 260;
   const topPass: XY[] = linspace(0, 1, SAMPLES).map((u) => ({ x: xAt(u), y: -baseTop(u) }));
   const bottomPass: XY[] = linspace(1, 0, SAMPLES).map((u) => ({ x: xAt(u), y: baseBottom(u) }));
-  const cap = noseCapPoints(x0, topPass[0].y, bottomPass[bottomPass.length - 1].y);
+  const slopeAtNose = (curve: Curve1D) => (curve(0.01) - curve(0)) / (0.01 * length);
+  const cap = noseCapPoints(
+    x0,
+    topPass[0].y,
+    bottomPass[bottomPass.length - 1].y,
+    slopeAtNose(baseTop),
+    slopeAtNose(baseBottom),
+  );
 
-  const outlinePoints = [...topPass, ...bottomPass, ...cap];
+  const rear = tailCapPoints(xAt(1), topPass[topPass.length - 1].y, bottomPass[0].y);
+
+  const outlinePoints = [...topPass, ...rear, ...bottomPass, ...cap];
   const outlineD = polygonToPathD(outlinePoints);
 
   const back = argmax(baseTop, 0.15, 0.85);
@@ -321,6 +339,11 @@ export function buildFishAnatomy(traits: FishTraits): FishAnatomy {
     fins.caudal,
   );
   const silhouetteStrokeD = buildSilhouetteStrokeD(topPass, bottomPass, cap, bridgeSequence);
+  const bodyStrokeD =
+    `M ${F2(bottomPass[0].x)} ${F2(bottomPass[0].y)}` +
+    lineThrough([...bottomPass.slice(1), ...cap, ...topPass]);
+  const caudalStrokeD =
+    `M ${F2(landmarks.peduncleTop.x)} ${F2(landmarks.peduncleTop.y)}` + bridgeSequence;
   // Replace the generic hub-anchored fill with one that reaches the SAME
   // peduncle corners the ink line now bridges to — see `buildCaudalFillD`'s
   // doc comment for why this must share `bridgeSequence` exactly rather
@@ -339,7 +362,16 @@ export function buildFishAnatomy(traits: FishTraits): FishAnatomy {
     ),
   };
 
-  return { outlineD, silhouetteStrokeD, landmarks, baseTop, baseBottom, fins };
+  return {
+    outlineD,
+    silhouetteStrokeD,
+    bodyStrokeD,
+    caudalStrokeD,
+    landmarks,
+    baseTop,
+    baseBottom,
+    fins,
+  };
 }
 
 /** Sum of base half-heights at `u` — must stay positive everywhere for the body outline to be simple. */

@@ -49,12 +49,7 @@ import { getSpeciesDef } from "@/shared/creature/catalog";
 
 import type { BakedArt } from "../core/bake";
 import { densityAwareDpr } from "../core/bake";
-import {
-  getWarpEffect,
-  RELIGHT_OFF_UNIFORMS,
-  RELIGHT_STATIC_UNIFORMS,
-  relightYaw,
-} from "../core/sksl/warp";
+import { getWarpEffect, INERT_FLUTTER, INERT_TAIL } from "../core/sksl/warp";
 import type { CreaturePart } from "../creatures/bake-creature";
 import type { CreatureSpeciesId } from "../creatures/bake-placeholder";
 import { ANTENNA_PIVOT } from "../creatures/shrimp/anatomy";
@@ -71,9 +66,8 @@ import {
 import { useCrawl } from "../sim/use-crawl";
 import { biasedDepthRange, personalityFor } from "../sim/personality";
 import { Z_MAX } from "../sim/swim";
-import { useV2Swim, type V2WanderBox } from "../sim/use-v2-swim";
+import { useV2Swim, type RoamArea, type V2WanderBox } from "../sim/use-v2-swim";
 import { getCachedCreature } from "./creature-cache";
-import { getCachedAxolotlNormalMap } from "./normal-cache";
 import { DEAD_GRAYSCALE_MATRIX, DEAD_OPACITY } from "./dead-fish";
 
 function lerp(a: number, b: number, t: number): number {
@@ -92,14 +86,6 @@ const TURN_BEND_GAIN_PX_PER_RAD = 8;
 
 interface WarpedCreatureBodyProps {
   baked: BakedArt;
-  /**
-   * The species' body normal field, or null for a species that has none —
-   * which is every creature except the axolotl (see
-   * `creatures/axolotl/normal-map.ts`). Null means the relight gains go to
-   * zero, at which point the second child shader's contents stop mattering
-   * and this can reuse `baked` rather than allocate a placeholder.
-   */
-  normal: BakedArt | null;
   phaseOffset: number;
   beatPhase: SharedValue<number>;
   speedNorm: SharedValue<number>;
@@ -111,7 +97,6 @@ interface WarpedCreatureBodyProps {
 /** `fish-layer.tsx`'s `WarpedBody`, unchanged in every particular except its name — see this file's header for why that's a deliberate duplication, not a shared import. */
 function WarpedCreatureBody({
   baked,
-  normal,
   phaseOffset,
   beatPhase,
   speedNorm,
@@ -125,17 +110,6 @@ function WarpedCreatureBody({
     baked.bounds.width,
     baked.bounds.height,
   );
-  // Both children sample the same local-space coordinate, so differing
-  // rects align by construction — see fish-layer.tsx for the same note.
-  const hasNormal = normal !== null;
-  const normalArt = normal ?? baked;
-  const normalRect = Skia.XYWHRect(
-    normalArt.bounds.x,
-    normalArt.bounds.y,
-    normalArt.bounds.width,
-    normalArt.bounds.height,
-  );
-
   const uniforms = useDerivedValue<Uniforms>(() => {
     const edgeOnDamp = lerp(0.35, 1, Math.abs(Math.cos(yaw.value)));
     // See fish-layer.tsx's identical derivation for why the sign correction
@@ -161,12 +135,8 @@ function WarpedCreatureBody({
       pecNearAmp: 0,
       pecFarAmp: 0,
       caudalAmp: 0,
-      // Relight (core/shading.ts DYNAMIC_RELIGHT). Live for the axolotl,
-      // which is the only creature with a body normal field; identity for
-      // everything else. Not optional either way — SkSL binds uniforms by
-      // name and the draw throws if a declared one is missing.
-      ...(hasNormal ? RELIGHT_STATIC_UNIFORMS : RELIGHT_OFF_UNIFORMS),
-      ...(hasNormal ? relightYaw(yaw.value) : { yawCos: 1, yawSin: 0 }),
+      tail: INERT_TAIL,
+      flutter: INERT_FLUTTER,
     };
   });
 
@@ -191,19 +161,6 @@ function WarpedCreatureBody({
           ty="decal"
           sampling={{ filter: FilterMode.Linear, mipmap: MipmapMode.Linear }}
         />
-        {/* The relight child: the axolotl's normal field, or the body
-            texture itself for every other species — with the gains at zero
-            its contents are never read, so that costs nothing and avoids a
-            placeholder allocation. `decal` is load-bearing: outside the rect
-            the shader must read (0,0,0,0) so its mask lands at 0. */}
-        <ImageShader
-          image={normalArt.image}
-          rect={normalRect}
-          fit="fill"
-          tx="decal"
-          ty="decal"
-          sampling={{ filter: FilterMode.Linear, mipmap: MipmapMode.None }}
-        />
       </Shader>
     </Rect>
   );
@@ -214,6 +171,8 @@ export interface CreatureLayerProps {
   variant: string;
   status: "alive" | "dead";
   bounds: { width: number; height: number };
+  /** Where swimmers may go when that isn't all of `bounds`, tank mode only. See `roamFor` in aquarium-canvas.tsx. */
+  roam?: RoamArea;
   /** Final render scale (life stage x any session growth x sizeRatio), BEFORE the tank-mode shrink below — see `use-owned-fish.ts`'s `sizeRatio` comment: it's already baked into this value. */
   scale: number;
   /** Stable per-fish value in [0,1). */
@@ -230,9 +189,8 @@ export interface CreatureLayerProps {
 }
 
 /** Mirrors `fish-layer.tsx`'s `AQUARIUM_FISH_SCALE` — kept as a separate constant so a future per-renderer tuning divergence doesn't require touching the fish file. */
-const AQUARIUM_CREATURE_SCALE = 0.4;
-/** Pinned at the 0.48 equivalent rather than derived from the shrink above — see `fish-layer.tsx`'s `MAX_RENDER_SCALE_TANK` for why the two are deliberately decoupled. */
-const MAX_RENDER_SCALE_TANK = 1.2 * 0.48;
+const AQUARIUM_CREATURE_SCALE = 0.46;
+const MAX_RENDER_SCALE_TANK = 1.2 * AQUARIUM_CREATURE_SCALE;
 const MAX_RENDER_SCALE_CENTER = 1.2;
 const EDGE_ON_MIN_WIDTH = 0.3;
 const PERSPECTIVE_RATIO = 2.2;
@@ -242,6 +200,7 @@ function SwimmingCreature({
   speciesId,
   variant,
   bounds,
+  roam,
   scale: baseScale,
   seed,
   mode = "tank",
@@ -276,19 +235,24 @@ function SwimmingCreature({
           // two walls' `WALL_MARGIN_X` avoidance ranges was smaller than one
           // wall-avoidance turn's arc, so the steer-toward-centre target
           // flipped sign before a turn finished, reading as rapid flipping).
-          minX: bounds.width * 0.12,
-          maxX: bounds.width * 0.88,
+          // A big fish in a small frame needs room for its own length.
+          minX: Math.max(bounds.width * 0.12, bakedHalfWidth * 0.8),
+          maxX: bounds.width - Math.max(bounds.width * 0.12, bakedHalfWidth * 0.8),
           minY: bounds.height * 0.3,
           maxY: bounds.height * 0.62,
         }
       : (() => {
-          const minX = isFront ? bounds.width * 0.2 : insetX;
-          const maxX = isFront ? bounds.width * 0.86 : Math.max(insetX + 1, bounds.width - insetX);
+          const left = roam?.left ?? 0;
+          const right = roam?.right ?? bounds.width;
+          const top = (roam?.top ?? 0) + insetTop;
+          const span = right - left;
+          const minX = left + (isFront ? span * 0.2 : insetX);
+          const maxX = isFront ? left + span * 0.86 : Math.max(minX + 1, right - insetX);
           const rawMaxY =
             Math.max(insetTop + 1, bounds.height - sandHeightFor(bounds.height) - insetBottom) -
             (hasDepth ? (1 - (depth ?? 0)) * bounds.height * 0.06 : 0) -
             (isFront ? bounds.height * 0.12 : 0);
-          const { minY, maxY } = biasedDepthRange(insetTop, rawMaxY, personality.depthBias);
+          const { minY, maxY } = biasedDepthRange(top, rawMaxY, personality.depthBias);
           return { minX, maxX, minY, maxY };
         })();
 
@@ -337,7 +301,6 @@ function SwimmingCreature({
     return (
       <Group transform={liveTransform} opacity={depthOpacity}>
         <WarpedCreatureBody
-          normal={speciesId === "axolotl" ? getCachedAxolotlNormalMap() : null}
           baked={baked}
           phaseOffset={phase}
           beatPhase={swim.beatPhase}
@@ -534,7 +497,7 @@ function CrawlingCreature({
 // ---------------------------------------------------------------------------
 
 /** A dead creature: grayscale, flipped, resting on the sand. No hooks — a dead individual is a still frame, which is also why it is its own component rather than a branch inside a live one. */
-function DeadCreature({ speciesId, variant, bounds, scale, seed }: CreatureLayerProps) {
+function DeadCreature({ speciesId, variant, bounds, roam, scale, seed }: CreatureLayerProps) {
   const dpr = densityAwareDpr(PixelRatio.get(), MAX_RENDER_SCALE_TANK);
   const scaled = scale * AQUARIUM_CREATURE_SCALE;
   const baked = getCachedCreature(speciesId, variant, dpr);
@@ -543,7 +506,9 @@ function DeadCreature({ speciesId, variant, bounds, scale, seed }: CreatureLayer
   const personality = personalityFor(seed);
   const boldInset = 1 - personality.boldness * 0.35;
   const insetX = Math.min(64, Math.max(28, ((baked.bounds.width * scaled) / 2) * 0.7)) * boldInset;
-  const deadX = insetX + ((seed * 9973) % 1) * Math.max(1, bounds.width - insetX * 2);
+  const deadLeft = roam?.left ?? 0;
+  const deadSpan = (roam?.right ?? bounds.width) - deadLeft;
+  const deadX = deadLeft + insetX + ((seed * 9973) % 1) * Math.max(1, deadSpan - insetX * 2);
   const sandTop = bounds.height - sandHeightFor(bounds.height) * 0.4;
 
   // A crawler's art hangs entirely ABOVE its own origin (the sole is local
